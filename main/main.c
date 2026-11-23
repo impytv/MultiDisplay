@@ -35,6 +35,7 @@
 #include "spotify_client.h"
 #include "chip_temp.h"
 #include "iss.h"
+#include "pic_util.h"
 #include "pictures.h"
 #include "sd_card.h"
 #include "satellite.h"
@@ -866,6 +867,16 @@ static esp_err_t screen_send_list(httpd_req_t *req)
     cJSON *root = cJSON_CreateObject();
     cJSON_AddNumberToObject(root, "vises", g_view_index + 1);
     cJSON_AddBoolToObject(root, "lyser", s_backlight_on);
+    if (s_stops[g_view_index].kind == STOP_PICTURES) {
+        /* For the navigation page's picker: the one on show, and whether
+         * it was picked there and is held. */
+        char name[PIC_NAME_MAX];
+        bool held = false;
+        if (pictures_showing(name, sizeof(name), &held)) {
+            cJSON_AddStringToObject(root, "bilde", name);
+            cJSON_AddBoolToObject(root, "holdt", held);
+        }
+    }
     cJSON *list = cJSON_AddArrayToObject(root, "skjermer");
     for (int i = 0; i < s_stop_count; i++) {
         const view_stop_t *st = &s_stops[i];
@@ -960,6 +971,9 @@ static esp_err_t screen_handler(httpd_req_t *req)
 /* The navigation page's (wifi_provision.c, nav_page.js): GET /nav.json is
  * /screen's list, POST /nav with vis=N switches as /screen?vis=N does, and
  * with lys=0 or lys=1 switches the screen off (till a touch) or lights it.
+ * While the picture screen is on show, bilde=<name> shows that picture and
+ * holds it, and tilfeldig=1 goes back to the random order - each a touch,
+ * as a press on a screen's button is.
  * On unless unticked on the setup page (g_cfg->nav_page). */
 static bool nav_allowed(httpd_req_t *req)
 {
@@ -982,10 +996,24 @@ static esp_err_t nav_go_handler(httpd_req_t *req)
     if (!nav_allowed(req)) {
         return ESP_OK;
     }
-    char body[32] = "", val[8];
+    char body[3 * PIC_NAME_MAX + 16] = "", val[8]; /* a picture's name may come all %-escaped */
     if (req->content_len > 0 && req->content_len < sizeof(body)) {
         const int r = httpd_req_recv(req, body, req->content_len);
         body[r > 0 ? r : 0] = '\0';
+    }
+    char pic[PIC_NAME_MAX + 4];
+    const bool want_pic = form_field(body, "bilde", pic, sizeof(pic));
+    if (want_pic || form_field(body, "tilfeldig", val, sizeof(val))) {
+        if (s_stops[g_view_index].kind != STOP_PICTURES) {
+            httpd_resp_set_status(req, "409 Conflict");
+            return httpd_resp_sendstr(req, "Bildeskjermen vises ikke.");
+        }
+        if (!pictures_pick(want_pic ? pic : NULL)) {
+            httpd_resp_set_status(req, "400 Bad Request");
+            return httpd_resp_sendstr(req, "Ukjent bilde.");
+        }
+        screen_go(g_view_index);
+        return screen_send_list(req);
     }
     if (form_field(body, "lys", val, sizeof(val))) {
         if (strcmp(val, "0") == 0) {

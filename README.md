@@ -1205,7 +1205,14 @@ a button for each screen the display has, grouped by location as a tap
 steps through them, with the one on show marked (checked every 5 s, so taps
 on the display show too). A press switches the display as a tap on it would:
 the automatic rotation waits until the display has been left alone for its
-idle time. Touching the display works as before. Under the screens,
+idle time. Touching the display works as before. While the picture screen is on
+show, **Velg bilde** under the screens has the card's pictures (those small
+enough to show), the one on show marked: a press shows that one at once
+and holds it - the timer doesn't change it - until another is pressed,
+**Tilfeldig rekkefølge igjen** is pressed, or another screen is shown
+(`POST /nav` with `bilde=<name>` or `tilfeldig=1`, only while the picture
+screen is on show; `/nav.json` then has `bilde` and `holdt`). The list is
+fetched again at most once a minute while the page is open. Under the screens,
 **Slå av skjermen** switches the screen off as the screen menu's button does
 (till a touch); while it's off the button reads **Skjermen er av - slå den
 på** and lights it (as does pressing a screen). The setup page is a link

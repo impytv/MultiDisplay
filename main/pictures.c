@@ -14,7 +14,12 @@
  * on show, given back on any other (pictures_release), and the file being
  * decoded for a moment. A picture is decoded straight into that buffer,
  * with LVGL told to stop drawing from it first (decode_into_screen), so a
- * half-decoded picture is never drawn and no lock is held meanwhile. */
+ * half-decoded picture is never drawn and no lock is held meanwhile.
+ *
+ * The navigation page can pick the picture on show (pictures_pick, through
+ * main.c's POST /nav): it is shown at once and held - not changed by the
+ * timer - till another is picked, the random order is asked for again, or
+ * another screen is shown. */
 
 #include "pictures.h"
 
@@ -93,6 +98,12 @@ static pic_bag_t s_bag = { .cap = PIC_MAX };
 static int s_count;
 static char s_on_show[PIC_NAME_MAX]; /* the picture in s_px */
 static const char *s_note;           /* the status text, NULL = none */
+static volatile bool s_held;         /* the one on show was picked: kept */
+
+/* A pick from the navigation page (web server), taken by pictures_poll. */
+static portMUX_TYPE s_pick_mux = portMUX_INITIALIZER_UNLOCKED;
+static char s_pick[PIC_NAME_MAX]; /* the picture to show, "" = none */
+static bool s_unhold;             /* back to the random order */
 
 static void show_note(void)
 {
@@ -137,7 +148,12 @@ void pictures_release(void)
     s_px = NULL;
     s_shown = false;
     s_on_show[0] = '\0';
+    s_held = false;
     esp_lv_adapter_unlock();
+    taskENTER_CRITICAL(&s_pick_mux);
+    s_pick[0] = '\0'; /* not left for the next time it is shown */
+    s_unhold = false;
+    taskEXIT_CRITICAL(&s_pick_mux);
     heap_caps_free(px);
     heap_caps_free(s_list); /* only this task uses it */
     s_list = NULL;
@@ -398,10 +414,49 @@ uint32_t pictures_poll(int for_view)
         return PIC_CARD_RETRY_MS;
     }
     const uint32_t stay_ms = (uint32_t)g_cfg->pic_secs * 1000u;
-    const uint32_t since = lv_tick_get() - s_shown_tick;
-    if (s_shown && !force && since < stay_ms) {
+
+    /* One picked on the navigation page: that one, if it is on the card. */
+    char pick[PIC_NAME_MAX];
+    bool unhold;
+    taskENTER_CRITICAL(&s_pick_mux);
+    memcpy(pick, s_pick, sizeof(pick));
+    s_pick[0] = '\0';
+    unhold = s_unhold;
+    s_unhold = false;
+    taskEXIT_CRITICAL(&s_pick_mux);
+    int picked = -1;
+    for (int i = 0; pick[0] && i < s_count && picked < 0; i++) {
+        if (strcmp(s_names[i], pick) == 0) {
+            picked = i;
+        }
+    }
+    if (pick[0] && picked < 0) {
+        ESP_LOGW(TAG, "%s was picked, but isn't on the card", pick);
+    }
+    if (picked >= 0) {
+        size_t len = 0;
+        uint8_t *jpg = pictures_read(s_names[picked], &len);
         sd_card_unlock();
-        return stay_ms - since;
+        if (jpg != NULL && decode_into_screen(for_view, s_names[picked], jpg, len)) {
+            s_held = true;
+            s_bag.last = picked; /* not next again at once afterwards */
+            s_shown_tick = lv_tick_get();
+            ESP_LOGI(TAG, "Showing %s, picked", s_on_show);
+        }
+        heap_caps_free(jpg);
+        return s_held ? stay_ms : PIC_CARD_RETRY_MS;
+    }
+    if (unhold && s_held) {
+        s_held = false;
+        force = true; /* the next one at once */
+    }
+    if (force) {
+        s_held = false; /* the one held was deleted */
+    }
+    const uint32_t since = lv_tick_get() - s_shown_tick;
+    if (s_shown && !force && (s_held || since < stay_ms)) {
+        sd_card_unlock();
+        return s_held ? stay_ms : stay_ms - since;
     }
     sd_card_unlock();
 
@@ -444,6 +499,41 @@ uint32_t pictures_poll(int for_view)
     }
     ESP_LOGI(TAG, "Showing %s", s_on_show);
     return stay_ms;
+}
+
+/* ---- Picking one from the navigation page (web server) ---- */
+
+bool pictures_pick(const char *name)
+{
+    if (name != NULL && !pictures_name_ok(name)) {
+        return false;
+    }
+    taskENTER_CRITICAL(&s_pick_mux);
+    if (name != NULL) {
+        snprintf(s_pick, sizeof(s_pick), "%s", name);
+    } else {
+        s_pick[0] = '\0';
+        s_unhold = true;
+    }
+    taskEXIT_CRITICAL(&s_pick_mux);
+    app_wake_poll();
+    return true;
+}
+
+bool pictures_showing(char *name, size_t len, bool *held)
+{
+    name[0] = '\0';
+    *held = false;
+    if (esp_lv_adapter_lock(500) != ESP_OK) {
+        return false;
+    }
+    const bool shown = s_shown && s_on_show[0];
+    if (shown) {
+        snprintf(name, len, "%s", s_on_show);
+        *held = s_held;
+    }
+    esp_lv_adapter_unlock();
+    return shown;
 }
 
 /* ---- The /bilder page (web server) ---- */

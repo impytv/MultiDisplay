@@ -18,6 +18,13 @@ uint32_t pictures_poll(int for_view);
 /* Give back the picture's memory while another screen is on show (weather
  * task). */
 void pictures_release(void);
+/* From the navigation page (web server): show `name` at once and hold it,
+ * or with NULL go back to the random order. False if the name can't be
+ * one on the card. Taken by pictures_poll while the screen is on show. */
+bool pictures_pick(const char *name);
+/* The picture on show into `name` (empty if none), and whether it is held
+ * there (web server). */
+bool pictures_showing(char *name, size_t len, bool *held);
 /* The /bilder page and what it asks for (web server). */
 void pictures_add_handlers(void);
 

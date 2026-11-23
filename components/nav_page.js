@@ -1,6 +1,10 @@
 // The navigation page (served as /nav.js; wifi_provision.c): the display's
 // screens as buttons, grouped as a tap steps through them, the one on show
-// marked. A press switches the display as a tap on it would. Below them, a
+// marked. A press switches the display as a tap on it would. While the
+// picture screen is on show, its pictures follow (from /bilder.json, the
+// one on show marked from /nav.json's bilde): a press shows that one and
+// holds it there, till another is pressed or the random order is asked for
+// again (POST /nav bilde=<name> or tilfeldig=1, main.c). Below them, a
 // button switches the screen off till the next touch, or lights it.
 // Last, a button to report an error, when the update site takes them (#feil's
 // data-url, server/feil/feil.py): it shows the screen as it is now and asks
@@ -18,6 +22,8 @@ grp=document.createElement('div');grp.className='navg';nav.appendChild(grp)}
 const b=document.createElement('button');b.type='button';b.textContent=N[s.type]||s.type;
 if(s.vis===d.vises){b.className='on';b.setAttribute('aria-current','true')}
 b.onclick=()=>go(s.vis);grp.appendChild(b)});
+const cur=d.skjermer.find(s=>s.vis===d.vises);
+if(cur&&cur.type==='bilder')picker(d);
 const o=document.createElement('button');o.type='button';o.className='lt2';
 o.textContent=d.lyser?'Slå av skjermen':'Skjermen er av - slå den på';
 o.onclick=()=>post({lys:d.lyser?0:1});nav.appendChild(o);nav.appendChild(st)}
@@ -28,6 +34,29 @@ function bad(e){st.className='err';st.textContent=e===403?'Navigasjonssiden er s
 function load(){fetch('/nav.json',{cache:'no-store'}).then(got).then(show).catch(bad)}
 function post(f){fetch('/nav',{method:'POST',body:new URLSearchParams(f)}).then(got).then(show).catch(bad)}
 function go(v){post({vis:v})}
+// The picture screen's picker. Kept between the refreshes every 5 s, and
+// its list fetched again only after a minute, so the pictures (read whole
+// from the card) aren't asked for again and again.
+let pk=null,pkMsg,pkBack,pkGrid,pkNames='',pkAt=0,pkBusy=false,pkOn='',pkWant=null,pkWantAt=0;
+function picker(d){if(!pk){pk=document.createElement('div');pk.id='velg';
+el('h2',pk,h=>h.textContent='Velg bilde');pkMsg=el('small',pk);
+pkBack=el('button',pk,b=>{b.type='button';b.className='lt2';b.textContent='Tilfeldig rekkefølge igjen';
+b.onclick=()=>{b.hidden=true;pkWant='';pkWantAt=Date.now();post({tilfeldig:1});setTimeout(load,2000)}});pkGrid=el('div',pk,g=>g.className='pics')}
+// Just pressed: shown as asked till the display has had time to show it.
+const w=pkWant&&Date.now()-pkWantAt<4000;pkBack.hidden=w?pkWant==='':!d.holdt;
+mark(w&&pkWant?pkWant:d.bilde||'');nav.appendChild(pk);
+if(!pkBusy&&Date.now()-pkAt>60000)pics()}
+function pics(){pkBusy=true;fetch('/bilder.json',{cache:'no-store'}).then(got).then(j=>{pkAt=Date.now();
+const names=j.bilder.filter(p=>!p.for_stor).map(p=>p.n);
+pkMsg.className='';pkMsg.textContent=!j.kort?'Fant ikke noe minnekort i skjermen.':
+names.length?'Trykk på et bilde for å vise det på skjermen.':'Ingen bilder på minnekortet ennå. Legg dem til under Bilder.';
+const key=names.join('/');if(key===pkNames)return;pkNames=key;pkGrid.textContent='';
+names.forEach(n=>el('button',pkGrid,b=>{b.type='button';b.title=n;b.dataset.n=n;
+el('img',b,i=>{i.src='/bilder/fil?n='+encodeURIComponent(n);i.loading='lazy';i.alt=n});
+b.onclick=()=>{mark(n);pkBack.hidden=false;pkWant=n;pkWantAt=Date.now();post({bilde:n});setTimeout(load,4100)}}));mark(pkOn)})
+.catch(e=>{pkMsg.className='err';pkMsg.textContent='Fikk ikke listen over bildene.'}).finally(()=>{pkBusy=false})}
+function mark(n){pkOn=n;for(const b of pkGrid.children){const on=b.dataset.n===n;b.classList.toggle('on',on);
+if(on)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current')}}
 load();setInterval(()=>{if(!document.hidden)load()},5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 const fe=document.getElementById('feil'),fu=fe&&fe.dataset.url;

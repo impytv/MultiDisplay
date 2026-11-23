@@ -39,6 +39,11 @@ input.bad{border-color:var(--err)}
 .navg{display:grid;grid-template-columns:repeat(auto-fill,minmax(7rem,1fr));gap:.5rem}
 .navg button{margin:0;background:var(--accs);color:var(--acc)}
 .navg button.on{background:var(--btn);color:#fff;font-weight:600}
+.pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(7rem,1fr));gap:.5rem;margin-top:.6rem}
+.pics button{margin:0;padding:0;border:3px solid transparent;background:#000;overflow:hidden}
+.pics button.on{outline:3px solid var(--warn);outline-offset:2px}
+.pics img{display:block;width:100%;aspect-ratio:5/3;object-fit:contain}
+#velg button.lt2{margin-top:.6rem}
 .navf{display:flex;flex-wrap:wrap;gap:.6rem 1.2rem;align-items:center;margin-top:2rem}.navf form{margin:0}
 .navf button{margin:0;width:auto;padding:0;background:none;color:var(--acc);text-decoration:underline}
 #feil img{display:block;width:100%;margin-top:1.3rem;border:1px solid var(--line);border-radius:.4rem}
