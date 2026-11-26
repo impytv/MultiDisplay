@@ -14,7 +14,8 @@ static const char *TAG = "aurora_client";
 #define AURORA_MAX_RESPONSE_LEN (96 * 1024) /* about 18 KB */
 
 /* {"shortIntervals":[{"start":"2026-10-06T20:00:00+02:00","end":...,
- *  "kpIndex":2,"auroraValue":0.22,"sunlight":{"id":"night"},
+ *  "kpIndex":2,"auroraValue":0.22,"condition":{"id":"low_activity",...},
+ *  "sunlight":{"id":"night"},
  *  "cloudCover":{"value":94,...}}, ...]} */
 bool aurora_parse(const char *json, aurora_t *out)
 {
@@ -37,6 +38,8 @@ bool aurora_parse(const char *json, aurora_t *out)
         const cJSON *value = cJSON_GetObjectItemCaseSensitive(it, "auroraValue");
         const cJSON *kp = cJSON_GetObjectItemCaseSensitive(it, "kpIndex");
         const cJSON *sun = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(it, "sunlight"), "id");
+        const cJSON *cond =
+            cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(it, "condition"), "id");
         const cJSON *cloud =
             cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(it, "cloudCover"), "value");
         if (!cJSON_IsString(start) || !cJSON_IsString(end) || !cJSON_IsNumber(value)) {
@@ -55,6 +58,11 @@ bool aurora_parse(const char *json, aurora_t *out)
                        ? (uint8_t)(cloud->valuedouble + 0.5)
                        : 100;
         h->dark = cJSON_IsString(sun) && strcmp(sun->valuestring, "day") != 0;
+        /* Yr's own grading where it gives one: a level above these (as
+         * "high_activity") counts, even one it adds later. */
+        h->active = cJSON_IsString(cond) && cond->valuestring[0]
+                        ? strcmp(cond->valuestring, "no_activity") != 0 && strcmp(cond->valuestring, "low_activity") != 0
+                        : h->value >= AURORA_MIN_VALUE;
         out->count++;
     }
     out->valid = cJSON_IsArray(list);

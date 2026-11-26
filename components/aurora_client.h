@@ -15,12 +15,14 @@
 
 #define AURORA_MAX_HOURS 80
 
-/* An hour worth looking up for: Yr's aurora value at least this (it goes
- * with Kp where the oval passes: about 0.33 at Kp 3 in Tromsø, while Oslo
- * needs a strong storm), with cloud over at most AURORA_MAX_CLOUD percent
- * of the sky, and dark (Yr's "sunlight" anything but "day"). */
-#define AURORA_MIN_VALUE 0.3f
-#define AURORA_MAX_CLOUD 75
+/* An hour worth looking up for: more than Yr's lowest activity - its
+ * "condition" anything but "no_activity" and "low_activity" (low goes up
+ * to about 0.33, Kp 3 in Tromsø; "high_activity" starts about 0.44), or,
+ * for an hour without one, an aurora value of at least AURORA_MIN_VALUE -
+ * with cloud over at most AURORA_MAX_CLOUD percent of the sky, and dark
+ * (Yr's "sunlight" anything but "day"). Oslo needs a strong storm. */
+#define AURORA_MIN_VALUE 0.4f
+#define AURORA_MAX_CLOUD 50
 
 typedef struct {
     int64_t start, end; /* epoch seconds */
@@ -28,6 +30,7 @@ typedef struct {
     uint8_t cloud;      /* percent of the sky */
     uint8_t kp;
     bool dark;
+    bool active; /* more than Yr's lowest activity (see AURORA_MIN_VALUE) */
 } aurora_hour_t;
 
 typedef struct {
@@ -42,7 +45,7 @@ bool aurora_parse(const char *json, aurora_t *out);
 /* Whether hour `h` is one to show (see AURORA_MIN_VALUE). */
 static inline bool aurora_good(const aurora_hour_t *h)
 {
-    return h->dark && h->value >= AURORA_MIN_VALUE && h->cloud <= AURORA_MAX_CLOUD;
+    return h->dark && h->active && h->cloud <= AURORA_MAX_CLOUD;
 }
 
 /* Fetch the forecast for (lat, lon), as http_get_body_cached does: may be

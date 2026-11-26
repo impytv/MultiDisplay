@@ -237,8 +237,11 @@ Hours worth looking up for the northern lights get a green bar down from the
 top of the chart, marked **Nordlys**, as long as Yr's aurora value for the
 hour (a value of 1 reaches the bottom), so the bars grow and shrink with the
 forecast intensity as in the Yr app. An hour is shown when it is dark, the
-sky at most 75 % clouded, and an aurora value of at least 0.3 in Yr's aurora
-forecast for the place (about Kp 3 in Tromsø; Oslo needs a strong storm).
+sky at most 50 % clouded, and Yr's aurora forecast for the place grades it
+above its lowest activity - not "Ingen" or "Lav aktivitet" but "Høy
+aktivitet" (an aurora value from about 0.44; up to about 0.33 is low, Kp 3
+in Tromsø), or, for an hour Yr doesn't grade, a value of at least 0.4. Oslo
+needs a strong storm.
 That forecast is Yr's own website API
 (`www.yr.no/api/v0/locations/LAT,LON/auroraforecast`, what yr.no shows), not
 a documented one, so it may change without notice; the chart then just shows
