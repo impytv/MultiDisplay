@@ -5,10 +5,16 @@ Statens vegvesen's DATEX II publications need a user and password
 (DATEX_USER, DATEX_PASSWORD in server/.env), which only this service
 holds. It fetches them by itself:
 
-    GetSituation                   traffic messages        every SITUATION_S
+    GetSituation                   traffic messages        every DELTA_S
     GetMeasuredWeatherData         road weather readings   every WEATHER_S
     GetCCTVSiteTable               the road cameras        every TABLE_S
     GetMeasurementWeatherSiteTable the road weather sites  every TABLE_S
+
+The traffic messages come by delta pull: changeId=0 gives them all and,
+in the X-Change-Id header, the id to ask with next time, which then gives
+only the situations changed since, each whole. A situation is kept until
+every record of it has ended, and all of them are fetched afresh every
+FULL_S (or after a failed pull), in case one is taken away without an end.
 
 and answers the displays, at /veg/ of the update site through nginx:
 
@@ -51,10 +57,14 @@ from PIL import Image
 
 PORT = 8080
 DATEX = "https://datex-server-get-v3-1.atlas.vegvesen.no/datexapi/{}/pullsnapshotdata"
+DELTA = "https://datex-server-get-v3-1.atlas.vegvesen.no/datexapi/GetSituation/pullDeltaData?changeId={}"
+CHANGE_RE = re.compile(r"[0-9A-Za-z:._-]{1,100}")
 IMAGE = "https://kamera.atlas.vegvesen.no/api/images/{}"
 USER = os.environ.get("DATEX_USER", "")
 PASSWORD = os.environ.get("DATEX_PASSWORD", "")
-SITUATION_S = 5 * 60
+DELTA_S = 2 * 60       # changed traffic messages asked for this often
+FULL_S = 6 * 3600      # all of them fetched afresh this often
+MESSAGES_S = 30        # the messages in force, worked out at most this often
 WEATHER_S = 10 * 60
 TABLE_S = 24 * 3600
 RETRY_S = 60
@@ -188,9 +198,10 @@ def value_text(el):
     return (vals[0].text or "").strip() if vals else ""
 
 
-def fetch_datex(name):
+def fetch_datex(name, url=None):
+    """The body of a DATEX reply (and its headers with url=...)."""
     req = urllib.request.Request(
-        DATEX.format(name),
+        url or DATEX.format(name),
         headers={
             "Authorization": "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode(),
             "Accept-Encoding": "gzip",
@@ -201,7 +212,7 @@ def fetch_datex(name):
         data = r.read()
         if r.headers.get("Content-Encoding") == "gzip":
             data = gzip.decompress(data)
-    return data
+        return (data, r.headers) if url else data
 
 
 def each(data, name):
@@ -319,96 +330,119 @@ def parse_weather(data):
     return out
 
 
-def in_force(validity, now):
-    """Whether a record's validity covers `now`."""
-    spec = child(validity, "validityTimeSpecification")
-    if spec is None:
-        return True
-    start, end = when(text_of(spec, "overallStartTime")), when(text_of(spec, "overallEndTime"))
-    if (start is not None and now < start) or (end is not None and now > end):
-        return False
-    periods = [p for p in spec if local(p.tag) == "validPeriod"]
-    if not periods:
-        return True
-    for p in periods:
-        a, b = when(text_of(p, "startOfPeriod")), when(text_of(p, "endOfPeriod"))
-        if (a is None or a <= now) and (b is None or now <= b):
-            return True
-    return False
-
-
-def period_end(validity, now):
-    spec = child(validity, "validityTimeSpecification")
+def validity_of(validity):
+    """(overall start, overall end, [(period start, period end)]) of a
+    record's <validity>, None for times not given; None if it has none."""
+    spec = child(validity, "validityTimeSpecification") if validity is not None else None
     if spec is None:
         return None
-    for p in spec:
-        if local(p.tag) == "validPeriod":
-            a, b = when(text_of(p, "startOfPeriod")), when(text_of(p, "endOfPeriod"))
-            if (a is None or a <= now) and b is not None and now <= b:
-                return b
-    return when(text_of(spec, "overallEndTime"))
+    periods = [(when(text_of(p, "startOfPeriod")), when(text_of(p, "endOfPeriod")))
+               for p in spec if local(p.tag) == "validPeriod"]
+    return when(text_of(spec, "overallStartTime")), when(text_of(spec, "overallEndTime")), periods
 
 
-def parse_situations(data, now):
-    """The messages in force at `now`: one per situation, with every point
-    it has (for the distance)."""
-    out = []
-    for sit in each(data, "situation"):
-        points, kinds, texts, place, road, closed, ends = [], [], [], "", "", False, []
-        severity = SEVERITY.get(text_of(sit, "overallSeverity"), 0)
-        for rec in sit:
+def in_force(valid, now):
+    """Whether a record's validity_of() covers `now`."""
+    if valid is None:
+        return True
+    start, end, periods = valid
+    if (start is not None and now < start) or (end is not None and now > end):
+        return False
+    return not periods or any((a is None or a <= now) and (b is None or now <= b) for a, b in periods)
+
+
+def period_end(valid, now):
+    """When what is in force at `now` ends: its period's end, else the
+    overall end; None if not given."""
+    if valid is None:
+        return None
+    for a, b in valid[2]:
+        if (a is None or a <= now) and b is not None and now <= b:
+            return b
+    return valid[1]
+
+
+def ended(sit, now):
+    """Whether every record of a situation is over for good."""
+    return all(r["valid"] is not None and r["valid"][1] is not None and r["valid"][1] < now for r in sit["records"])
+
+
+def parse_situations(data):
+    """(feed type, {situation id: situation}) of a GetSituation reply: each
+    situation's records with what the screen needs and when they apply, so
+    what is in force is worked out when asked (message_at)."""
+    feed, out = "", {}
+    for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
+        name = local(el.tag)
+        if name == "feedType":
+            feed = (el.text or "").strip()
+        if name != "situation":
+            continue
+        sit = {"severity": SEVERITY.get(text_of(el, "overallSeverity"), 0), "records": []}
+        for rec in el:
             if local(rec.tag) != "situationRecord":
-                continue
-            validity = child(rec, "validity")
-            if validity is not None and not in_force(validity, now):
                 continue
             rtype = (rec.get("{http://www.w3.org/2001/XMLSchema-instance}type") or "").split(":")[-1]
             lane = text_of(rec, "roadOrCarriagewayOrLaneManagementType")
-            closed |= lane in CLOSED
-            kinds.append(LANES.get(lane) or KIND.get(rtype, "Trafikkmelding"))
-            severity = max(severity, SEVERITY.get(text_of(rec, "severity"), 0))
+            r = {"kind": LANES.get(lane) or KIND.get(rtype, "Trafikkmelding"), "closed": lane in CLOSED,
+                 "severity": SEVERITY.get(text_of(rec, "severity"), 0), "points": [], "texts": [],
+                 "place": "", "road": "", "valid": validity_of(child(rec, "validity"))}
             for c in rec.iter():
                 n = local(c.tag)
                 if n == "coordinatesForDisplay" or n == "pointCoordinates":
                     p = point(c)
                     if p:
-                        points.append(p)
+                        r["points"].append(p)
                 elif n == "comment":
                     t = value_text(c).replace("|", " ")
-                    if t and t not in texts:
-                        texts.append(t)
-                elif n == "locationDescription" and not place:
-                    place = value_text(c)
-                elif n == "roadNumber" and not road:
-                    road = c.text or ""
-            if validity is not None:
-                e = period_end(validity, now)
-                if e:
-                    ends.append(e)
-        if not kinds or not points:
-            continue
-        # The most telling kind: a closure before roadworks before the rest.
-        kind = next((k for k in kinds if k in LANES.values() and k.startswith(("Stengt", "Vinter"))), None) or \
-            next((k for k in kinds if k not in ("Trafikkregulering", "Fartsgrense")), kinds[0])
-        text = " ".join(texts)
-        # "Vegarbeid, vegen er stengt." under "Vegarbeid" says it twice.
-        for k in set(kinds) | {kind}:
-            m = re.match(re.escape(k) + r"\s*[.,]\s*", text, re.I)
-            if m:
-                text = text[m.end():]
-                text = text[:1].upper() + text[1:]
-                break
-        out.append({
-            "type": kind,
-            "veg": road_name(road),
-            "sted": clean(place, PLACE_MAX),
-            "tekst": clean(text, TEXT_MAX),
-            "alvor": severity,
-            "stengt": closed,
-            "til": min(ends) if ends else None,
-            "punkter": points,
-        })
-    return out
+                    if t and t not in r["texts"]:
+                        r["texts"].append(t)
+                elif n == "locationDescription" and not r["place"]:
+                    r["place"] = value_text(c)
+                elif n == "roadNumber" and not r["road"]:
+                    r["road"] = c.text or ""
+            sit["records"].append(r)
+        if el.get("id"):
+            out[el.get("id")] = sit
+        el.clear()
+    return feed, out
+
+
+def message_at(sit, now):
+    """What the screen lists for a situation at `now`, with every point it
+    has (for the distance); None if nothing of it is in force."""
+    recs = [r for r in sit["records"] if in_force(r["valid"], now)]
+    points = [p for r in recs for p in r["points"]]
+    if not recs or not points:
+        return None
+    kinds = [r["kind"] for r in recs]
+    texts = []
+    for r in recs:
+        texts += [t for t in r["texts"] if t not in texts]
+    place = next((r["place"] for r in recs if r["place"]), "")
+    road = next((r["road"] for r in recs if r["road"]), "")
+    ends = [e for e in (period_end(r["valid"], now) for r in recs) if e]
+    # The most telling kind: a closure before roadworks before the rest.
+    kind = next((k for k in kinds if k in LANES.values() and k.startswith(("Stengt", "Vinter"))), None) or \
+        next((k for k in kinds if k not in ("Trafikkregulering", "Fartsgrense")), kinds[0])
+    text = " ".join(texts)
+    # "Vegarbeid, vegen er stengt." under "Vegarbeid" says it twice.
+    for k in set(kinds) | {kind}:
+        m = re.match(re.escape(k) + r"\s*[.,]\s*", text, re.I)
+        if m:
+            text = text[m.end():]
+            text = text[:1].upper() + text[1:]
+            break
+    return {
+        "type": kind,
+        "veg": road_name(road),
+        "sted": clean(place, PLACE_MAX),
+        "tekst": clean(text, TEXT_MAX),
+        "alvor": max([sit["severity"]] + [r["severity"] for r in recs]),
+        "stengt": any(r["closed"] for r in recs),
+        "til": min(ends) if ends else None,
+        "punkter": points,
+    }
 
 
 class Data:
@@ -416,8 +450,9 @@ class Data:
     cameras = {}
     sites = {}
     weather = {}
-    situations = []
-    situations_at = 0
+    situations = {}     # situation id -> parse_situations()'s
+    situations_at = 0   # when they were last brought up to date
+    messages = (0, [])  # (when, message_at() of each in force then)
 
 
 def refresher(name, every, apply):
@@ -452,11 +487,34 @@ def set_weather(data):
     return len(Data.weather)
 
 
-def set_situations(data):
-    now = time.time()
-    Data.situations = parse_situations(data, now)
-    Data.situations_at = int(now)
-    return len(Data.situations)
+def situation_poller():
+    """Keep Data.situations up to date by delta pull (see the top)."""
+    change, full_at = "0", 0.0
+    while True:
+        wait = DELTA_S
+        try:
+            if time.time() - full_at > FULL_S:
+                change = "0"
+            t0 = time.time()
+            data, headers = fetch_datex("GetSituation", DELTA.format(urllib.parse.quote(change, safe=":")))
+            feed, got = parse_situations(data)
+            now = time.time()
+            if change == "0" or feed == "FULL":
+                sits = got
+                full_at = now
+            else:
+                sits = dict(Data.situations)
+                sits.update(got)
+            sits = {k: v for k, v in sits.items() if not ended(v, now)}
+            Data.situations, Data.situations_at = sits, int(now)
+            nxt = (headers.get("X-Change-Id") or "").strip()
+            log(f"GetSituation {feed or '?'} from {change[-12:]}: {len(got)} changed, {len(sits)} kept, "
+                f"in {now - t0:.1f} s ({len(data) >> 10} KB)")
+            change = nxt if CHANGE_RE.fullmatch(nxt) else "0"
+        except Exception as e:  # noqa: BLE001 - keep trying, all afresh
+            log(f"GetSituation from {change[-12:]} failed: {e!r}")
+            change, wait = "0", RETRY_S
+        time.sleep(wait)
 
 
 # Pictures: (id) -> (fetched at, JPEG bytes, taken at); (id, w, h) -> made JPEG.
@@ -555,6 +613,16 @@ def weather_near(lat, lon, km_max):
     return {k: v for k, v in w.items() if v is not None}
 
 
+def messages_now():
+    """The messages in force now, worked out again at most every MESSAGES_S."""
+    at, msgs = Data.messages
+    now = time.time()
+    if now - at > MESSAGES_S:
+        msgs = [m for m in (message_at(s, now) for s in Data.situations.values()) if m]
+        Data.messages = (now, msgs)
+    return msgs
+
+
 def answer(lat, lon, km, cam_id):
     cam = Data.cameras.get(cam_id) if cam_id else None
     if cam is None:
@@ -575,7 +643,7 @@ def answer(lat, lon, km, cam_id):
     if w:
         out["vaer"] = w
     msgs = []
-    for s in Data.situations:
+    for s in messages_now():
         d = min(km_between(lat, lon, p[0], p[1]) for p in s["punkter"])
         if d <= km:
             m = {k: v for k, v in s.items() if k != "punkter" and v not in (None, "")}
@@ -664,6 +732,6 @@ if __name__ == "__main__":
         refresher("GetCCTVSiteTable", TABLE_S, set_cameras)
         refresher("GetMeasurementWeatherSiteTable", TABLE_S, set_sites)
         refresher("GetMeasuredWeatherData", WEATHER_S, set_weather)
-        refresher("GetSituation", SITUATION_S, set_situations)
+        threading.Thread(target=situation_poller, daemon=True, name="GetSituation").start()
     log(f"port {PORT}")
     Server(("", PORT), Handler).serve_forever()
