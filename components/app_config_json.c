@@ -148,6 +148,8 @@ char *app_config_to_json(const app_config_t *c, bool secrets, const own_event_t 
         }
         cJSON_AddNumberToObject(l, "rain_km", c->rain_km[i]);
         cJSON_AddStringToObject(l, "departures", c->departures[i]);
+        cJSON_AddNumberToObject(l, "traffic_km", c->road_km[i]);
+        cJSON_AddStringToObject(l, "traffic_camera", c->road_cam[i]);
         cJSON_AddItemToArray(locs, l);
     }
     if (n_events >= 0) {
@@ -362,6 +364,8 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
             c->rain_km[i] = APP_CONFIG_RAIN_KM_DEFAULT;
             c->ship_min_len_m[i] = c->ship_near_km[i] = c->ship_near_min_len_m[i] = 0;
             c->departures[i][0] = '\0';
+            c->road_km[i] = APP_CONFIG_ROAD_KM_DEFAULT;
+            c->road_cam[i][0] = '\0';
             memset(&c->ship_at[i], 0, sizeof(c->ship_at[i]));
             const cJSON *sa = cJSON_GetObjectItemCaseSensitive(l, "ship_centre");
             if (sa != NULL && !(get_str(sa, "name", c->ship_at[i].name, sizeof(c->ship_at[i].name)) &&
@@ -377,6 +381,10 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
             get_u16(l, "ship_inner_km", &c->ship_near_km[i]);
             get_u16(l, "ship_inner_min_m", &c->ship_near_min_len_m[i]);
             get_u16(l, "rain_km", &c->rain_km[i]);
+            get_u16(l, "traffic_km", &c->road_km[i]);
+            if (!get_str(l, "traffic_camera", c->road_cam[i], sizeof(c->road_cam[i]))) {
+                c->road_cam[i][0] = '\0'; /* unusable: the nearest */
+            }
             if (!get_str(l, "departures", c->departures[i], sizeof(c->departures[i]))) {
                 snprintf(err, err_len, "Avgangene for sted %d er for lange.", i + 1);
                 ok = false;

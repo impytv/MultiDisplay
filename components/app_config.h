@@ -28,8 +28,10 @@
 #define APP_SHOW_WEEK    0x40 /* the week ahead */
 #define APP_SHOW_TIDE    0x80 /* tides and water level */
 #define APP_SHOW_SAT     0x100 /* the satellite image around it */
+#define APP_SHOW_ROAD    0x200 /* road camera, road weather and traffic messages */
 #define APP_SHOW_ALL     (APP_SHOW_WEATHER | APP_SHOW_RADAR | APP_SHOW_SHIPS | APP_SHOW_RAIN | \
-                          APP_SHOW_DEPARTURES | APP_SHOW_AIR | APP_SHOW_WEEK | APP_SHOW_TIDE | APP_SHOW_SAT)
+                          APP_SHOW_DEPARTURES | APP_SHOW_AIR | APP_SHOW_WEEK | APP_SHOW_TIDE | APP_SHOW_SAT | \
+                          APP_SHOW_ROAD)
 
 /* The calendar screen (one for the display, not per location): up to this
  * many iCal addresses, merged. Secret, like a password: whoever has one can
@@ -75,6 +77,13 @@
 #define APP_CONFIG_RAIN_KM_DEFAULT 50
 #define APP_CONFIG_RAIN_KM_MIN     10
 #define APP_CONFIG_RAIN_KM_MAX     250
+
+/* Traffic: how far out (kilometres) traffic messages are listed, and the
+ * road camera chosen (its Vegvesen id, "" = the nearest). */
+#define APP_CONFIG_ROAD_KM_DEFAULT 15
+#define APP_CONFIG_ROAD_KM_MIN     1
+#define APP_CONFIG_ROAD_KM_MAX     100
+#define APP_CONFIG_ROAD_CAM_MAX    33
 
 /* Ships shorter than this (metres) are not shown; 0 shows every ship. */
 #define APP_CONFIG_SHIP_MIN_LEN_MAX 400
@@ -181,6 +190,10 @@ typedef struct {
     /* Which of location i's screens the automatic rotation visits: APP_SHOW_*
      * bits, like show[i] (only screens that are shown count). */
     uint16_t auto_show[APP_CONFIG_MAX_LOCATIONS];
+    /* Location i's traffic screen: the radius of its traffic messages and
+     * its road camera ("" = the nearest; letters, digits, '_' and '-'). */
+    uint16_t road_km[APP_CONFIG_MAX_LOCATIONS]; /* in [APP_CONFIG_ROAD_KM_MIN, APP_CONFIG_ROAD_KM_MAX] */
+    char road_cam[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_CAM_MAX];
     /* The stops and lines of location i's departure board ("" = none). */
     char departures[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_DEPARTURES_MAX];
     uint8_t theme; /* APP_THEME_LIGHT or APP_THEME_DARK */
@@ -360,6 +373,10 @@ void app_config_report_url(const char *ota_url, char *out, size_t out_len);
  * the folder "deling/" on the update site, as app_config_guide_url. */
 void app_config_share_url(const char *ota_url, char *out, size_t out_len);
 
+/* Road traffic for the traffic screen (server/veg/veg.py): the folder
+ * "veg/" on the update site, as app_config_guide_url. */
+void app_config_road_url(const char *ota_url, char *out, size_t out_len);
+
 /* A radio logo's address: `file` in the folder "bruk/radio/" next to the
  * manifest (scripts/build_radio_logos.py), as for the guide. "" if
  * `ota_url` gives none or it doesn't fit. */
@@ -380,6 +397,10 @@ void app_config_spotify_redirect(const char *ota_url, char *out, size_t out_len)
  * https:// and then only the characters an address may hold (RFC 3986),
  * nothing that could break out of the pages it is shown on. */
 bool app_config_ota_url_valid(const char *url);
+
+/* Whether `id` may be a road camera's id: "" (the nearest), or letters,
+ * digits, '_' and '-' only. */
+bool app_config_road_cam_valid(const char *id);
 
 /* Whether `id` looks like a Spotify client ID (32 hex digits). */
 bool app_config_spotify_id_valid(const char *id);

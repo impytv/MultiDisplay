@@ -35,10 +35,12 @@ services:
       - radio
       - feil
       - deling
+      - veg
     networks:
       - default
       - feil
       - deling
+      - veg
     read_only: true
     tmpfs:
       - /tmp
@@ -121,6 +123,31 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # Road traffic for the traffic screen (veg/veg.py), at /veg/ of the
+  # update site through nginx: Statens vegvesen's DATEX II data, whose
+  # login (DATEX_USER, DATEX_PASSWORD in .env) only this service holds.
+  veg:
+    build: ./veg
+    image: multidisplay-veg
+    container_name: multidisplay-veg
+    restart: unless-stopped
+    command: python -I -u /app/veg.py
+    user: "1000:1000"
+    volumes:
+      - ./veg:/app:ro
+    environment:
+      DATEX_USER: ${DATEX_USER:-}
+      DATEX_PASSWORD: ${DATEX_PASSWORD:-}
+      # Norwegian time for the cameras' Exif times, without zone files.
+      TZ: CET-1CEST,M3.5.0,M10.5.0/3
+    networks:
+      - veg
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
   tunnel:
     image: cloudflare/cloudflared:2026.10.7
     container_name: multidisplay-tunnel
@@ -143,3 +170,4 @@ services:
 networks:
   feil:
   deling:
+  veg:

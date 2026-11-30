@@ -40,6 +40,7 @@
 #include "sd_card.h"
 #include "satellite.h"
 #include "tide.h"
+#include "road.h"
 #include "week.h"
 #include "entur_client.h"
 #include "radar.h"
@@ -114,7 +115,7 @@ lv_obj_t *g_status_label;
 /* The screens a tap cycles through, in order (see build_stops): the overview
  * table, the calendar and the satellite image of Europe if shown, then for
  * each location whichever of its weather, week, aircraft, ships, rain,
- * departures, air, tide and satellite screens are enabled, in that order. */
+ * departures, air, tide, satellite and traffic screens are enabled, in that order. */
 typedef struct {
     uint8_t kind; /* stop_kind_t */
     uint8_t loc;  /* location index; unused for the overview */
@@ -123,7 +124,7 @@ typedef struct {
  * Spotify, Sonos, Europe, ISS, pictures), and the most a location can have
  * (build_stops' order[]). */
 #define STOPS_GLOBAL  9
-#define STOPS_PER_LOC 9
+#define STOPS_PER_LOC 10
 static view_stop_t s_stops[STOPS_GLOBAL + STOPS_PER_LOC * APP_CONFIG_MAX_LOCATIONS];
 static int s_stop_count;
 static bool s_any_radar;      /* some location shows aircraft, ships or rain (they share the radar screen) */
@@ -132,6 +133,7 @@ static bool s_any_air;        /* some location shows the air screen */
 static bool s_any_week;       /* some location shows the week screen */
 static bool s_any_tide;       /* some location shows the tide screen */
 static bool s_any_sat;        /* some location shows a satellite close-up */
+static bool s_any_road;       /* some location shows the traffic screen */
 
 /* Index into s_stops of the screen on show. Switched by a tap or the
  * automatic rotation (view_enter); the weather task watches it and fetches.
@@ -154,6 +156,7 @@ static lv_obj_t *s_dep_root;      /* departures; only if some location has them 
 static lv_obj_t *s_air_root;      /* air quality and pollen; likewise */
 static lv_obj_t *s_week_root;     /* the week ahead; likewise */
 static lv_obj_t *s_tide_root;     /* tides; likewise */
+static lv_obj_t *s_road_root;     /* traffic; likewise */
 static lv_obj_t *s_cal_root;      /* the calendar; only if shown */
 static lv_obj_t *s_month_root;    /* the month calendar; only if shown */
 static lv_obj_t *s_clock_root;    /* the clock screen; only if shown */
@@ -355,7 +358,7 @@ static void build_stops(void)
     } order[] = {
         { APP_SHOW_WEATHER, STOP_WEATHER }, { APP_SHOW_WEEK, STOP_WEEK }, { APP_SHOW_RADAR, STOP_RADAR }, { APP_SHOW_SHIPS, STOP_SHIPS },
         { APP_SHOW_RAIN, STOP_RAIN }, { APP_SHOW_DEPARTURES, STOP_DEPARTURES }, { APP_SHOW_AIR, STOP_AIR },
-        { APP_SHOW_TIDE, STOP_TIDE }, { APP_SHOW_SAT, STOP_SAT },
+        { APP_SHOW_TIDE, STOP_TIDE }, { APP_SHOW_SAT, STOP_SAT }, { APP_SHOW_ROAD, STOP_ROAD },
     };
     _Static_assert(sizeof(order) / sizeof(order[0]) == STOPS_PER_LOC, "s_stops sized for every screen");
     for (int i = 0; i < g_cfg->location_count; i++) {
@@ -382,6 +385,9 @@ static void build_stops(void)
         if (g_cfg->show[i] & APP_SHOW_SAT) {
             s_any_sat = true;
         }
+        if (g_cfg->show[i] & APP_SHOW_ROAD) {
+            s_any_road = true;
+        }
     }
     assert(s_stop_count <= (int)(sizeof(s_stops) / sizeof(s_stops[0])));
     /* Every location shows at least one screen; just in case, never none. */
@@ -396,13 +402,14 @@ static void show_view(stop_kind_t kind)
 {
     lv_obj_t *const roots[] = { s_overview_root, s_detail_root, s_radar_root, s_dep_root, s_air_root, s_week_root,
                                 s_tide_root, s_cal_root, s_month_root, s_clock_root, s_spotify_root, s_sonos_root, s_sat_root,
-                                s_iss_root, s_pic_root };
+                                s_iss_root, s_pic_root, s_road_root };
     lv_obj_t *shown = (kind == STOP_OVERVIEW) ? s_overview_root
                     : (kind == STOP_WEATHER) ? s_detail_root
                     : (kind == STOP_DEPARTURES) ? s_dep_root
                     : (kind == STOP_AIR) ? s_air_root
                     : (kind == STOP_WEEK) ? s_week_root
                     : (kind == STOP_TIDE) ? s_tide_root
+                    : (kind == STOP_ROAD) ? s_road_root
                     : (kind == STOP_CALENDAR) ? s_cal_root
                     : (kind == STOP_MONTH) ? s_month_root
                     : (kind == STOP_CLOCK) ? s_clock_root
@@ -468,6 +475,9 @@ static void view_enter(int idx)
         break;
     case STOP_TIDE:
         tide_enter(stop->loc);
+        break;
+    case STOP_ROAD:
+        road_enter(stop->loc);
         break;
     case STOP_CALENDAR:
         calendar_enter();
@@ -558,7 +568,7 @@ static const char *const STOP_TITLES[] = {
     [STOP_TIDE] = "Tidevann", [STOP_CALENDAR] = "Kalender", [STOP_SAT_EUROPE] = "Europa",
     [STOP_SAT] = "Satellitt", [STOP_MONTH] = "M\xC3\xA5ned", [STOP_CLOCK] = "Klokke",
     [STOP_SPOTIFY] = "Spotify", [STOP_SONOS] = "Sonos", [STOP_ISS] = "ISS",
-    [STOP_PICTURES] = "Bilder",
+    [STOP_PICTURES] = "Bilder", [STOP_ROAD] = "Trafikk",
 };
 
 static void nav_close(void)
@@ -776,6 +786,7 @@ static bool stop_in_rotation(int i)
         [STOP_WEATHER] = APP_SHOW_WEATHER, [STOP_RADAR] = APP_SHOW_RADAR, [STOP_SHIPS] = APP_SHOW_SHIPS,
         [STOP_RAIN] = APP_SHOW_RAIN, [STOP_DEPARTURES] = APP_SHOW_DEPARTURES, [STOP_AIR] = APP_SHOW_AIR,
         [STOP_WEEK] = APP_SHOW_WEEK, [STOP_TIDE] = APP_SHOW_TIDE, [STOP_SAT] = APP_SHOW_SAT,
+        [STOP_ROAD] = APP_SHOW_ROAD,
     };
     const view_stop_t *st = &s_stops[i];
     if (st->kind == STOP_OVERVIEW) {
@@ -859,7 +870,7 @@ static const char *const STOP_NAMES[] = {
     [STOP_TIDE] = "tidevann", [STOP_CALENDAR] = "kalender", [STOP_SAT_EUROPE] = "europa",
     [STOP_SAT] = "satellitt", [STOP_MONTH] = "maned", [STOP_CLOCK] = "klokke",
     [STOP_SPOTIFY] = "spotify", [STOP_SONOS] = "sonos", [STOP_ISS] = "iss",
-    [STOP_PICTURES] = "bilder",
+    [STOP_PICTURES] = "bilder", [STOP_ROAD] = "trafikk",
 };
 
 static esp_err_t screen_send_list(httpd_req_t *req)
@@ -1058,6 +1069,9 @@ static void build_ui(lv_obj_t *screen)
     }
     if (s_any_tide) {
         s_tide_root = tide_build(screen);
+    }
+    if (s_any_road) {
+        s_road_root = road_build(screen);
     }
     if (g_cfg->cal_show) {
         s_cal_root = calendar_build(screen);
@@ -1362,6 +1376,9 @@ static void yr_weather_task(void *arg)
             if (stop->kind != STOP_PICTURES) {
                 pictures_release();
             }
+            if (stop->kind != STOP_ROAD) {
+                road_release();
+            }
             if (stop->kind != STOP_OVERVIEW && stop->kind != STOP_WEATHER && stop->kind != STOP_WEEK &&
                 stop->kind != STOP_AIR) {
                 http_met_close(); /* only these ask api.met.no through http_util */
@@ -1437,6 +1454,9 @@ static void yr_weather_task(void *arg)
                 break;
             case STOP_TIDE:
                 wait_ms = tide_poll(stop->loc, active_view);
+                break;
+            case STOP_ROAD:
+                wait_ms = road_poll(stop->loc, active_view);
                 break;
             case STOP_CALENDAR:
                 wait_ms = calendar_poll(active_view);

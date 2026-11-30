@@ -1475,3 +1475,19 @@ Review of the nickname change and the service, for security and speed
   The season's choice is the default (seed_defaults), so a display that
   updates to this, with no "xmas" key saved, is decorated from 1 December
   without anyone opening the setup; "Av" is saved like any other choice.*
+
+## The traffic screen (1.42.0)
+
+- [ ] **190. Long road works far away count as near.** A message's
+  distance is to its display points (`coordinatesForDisplay`), so a
+  closure many kilometres long can be listed as far away while one end of
+  it is close by. The DATEX record also has the road's line
+  (`gmlLineString`, UTM 33): the distance to the nearest point on it would
+  be right, at the cost of converting the coordinates on the Pi.
+- [ ] **191. Message texts are cut after two lines without "..".**
+  `draw_text_wrap` stops at the last line that fits; a sign that more was
+  left out would help.
+- [ ] **192. Anyone can ask the veg/ service through the tunnel.** The data
+  is open (NLOD) and nginx limits each sender to 30 requests a minute, but
+  the pictures are made and fetched from Vegvesen on demand. If it is
+  misused, require the display's signature as deling/ does.

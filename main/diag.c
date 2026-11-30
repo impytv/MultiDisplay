@@ -232,6 +232,7 @@ static const char *const SERVICE_NAMES[DIAG_SERVICE_COUNT] = {
     [DIAG_SPOTIFY] = "Spotify",
     [DIAG_SONOS] = "Sonos",
     [DIAG_ISS] = "Romstasjonen",
+    [DIAG_ROAD] = "Trafikk",
 };
 
 typedef struct {

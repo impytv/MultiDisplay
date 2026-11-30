@@ -80,7 +80,9 @@ void test_config(void)
     a.screen_ctl = 1;
     a.nav_page = 0;
     a.swipe_nav = 0;
-    a.show[0] = APP_SHOW_WEATHER | APP_SHOW_TIDE;
+    a.show[0] = APP_SHOW_WEATHER | APP_SHOW_TIDE | APP_SHOW_ROAD;
+    a.road_km[0] = 25;
+    snprintf(a.road_cam[0], sizeof(a.road_cam[0]), "3000047_2");
     a.cal_show = 1;
     a.ov_show = 0;
     a.cal_rotate = 1;
@@ -177,7 +179,11 @@ void test_config(void)
     CHECK_STR(c.ship_at[1].name, "Troms\xC3\xB8ysundet");
     CHECK(app_config_ship_centre(&c, 0) == &c.locations[0]);      /* none for the first */
     CHECK_STR(c.departures[1], "58858=VYG:Line:R31/v502");
-    CHECK_INT(c.show[0], APP_SHOW_WEATHER | APP_SHOW_TIDE);
+    CHECK_INT(c.show[0], APP_SHOW_WEATHER | APP_SHOW_TIDE | APP_SHOW_ROAD);
+    CHECK_INT(c.road_km[0], 25);
+    CHECK_STR(c.road_cam[0], "3000047_2");
+    CHECK_INT(c.road_km[1], APP_CONFIG_ROAD_KM_DEFAULT); /* not set: the default */
+    CHECK_STR(c.road_cam[1], "");
     CHECK(c.cal_show && c.cal_rotate && c.cal_url[0][0] == '\0'); /* the calendar addresses aren't in it */
     CHECK_INT(c.ov_show, 0);
     CHECK_INT(c.theme, APP_THEME_DARK);
@@ -338,6 +344,13 @@ void test_config(void)
     CHECK_STR(guide, "http://192.168.0.119:8070/deling/");
     app_config_share_url("", guide, sizeof(guide));
     CHECK_STR(guide, "");
+    /* Road traffic, likewise. */
+    app_config_road_url("http://192.168.0.119:8070/manifest.json", guide, sizeof(guide));
+    CHECK_STR(guide, "http://192.168.0.119:8070/veg/");
+    app_config_road_url("https://oppdatering.example.no/manifest-test.json", guide, sizeof(guide));
+    CHECK_STR(guide, "https://oppdatering.example.no/veg/");
+    CHECK(app_config_road_cam_valid("") && app_config_road_cam_valid("0329003_1"));
+    CHECK(!app_config_road_cam_valid("a&b") && !app_config_road_cam_valid("a\"b"));
     /* The radio logos, beside the guide. */
     char logo[96];
     app_config_radio_url("https://example.no/md/manifest.json", "p4.jpg", logo, sizeof(logo));
@@ -420,6 +433,16 @@ void test_config(void)
     CHECK_INT(c.sat_zoom, APP_CONFIG_SAT_ZOOM_DEFAULT);
     CHECK_INT(c.location_count, 1);
     CHECK(c.ship_at[0].lat[0] == '\0');                            /* not in it: none */
+    CHECK_INT(c.road_km[0], APP_CONFIG_ROAD_KM_DEFAULT);
+    CHECK_STR(c.road_cam[0], "");
+
+    /* A traffic radius out of range and a camera id that could break out of
+     * an address: the default and the nearest. */
+    CHECK(app_config_from_json("{\"format\":\"multidisplay-innstillinger\",\"version\":1,\"locations\":"
+                               "[{\"name\":\"X\",\"lat\":\"60\",\"lon\":\"10\",\"traffic_km\":500,"
+                               "\"traffic_camera\":\"x&y=1\"}]}", &c, NULL, NULL, err, sizeof(err)));
+    CHECK_INT(c.road_km[0], APP_CONFIG_ROAD_KM_DEFAULT);
+    CHECK_STR(c.road_cam[0], "");
 
     /* A ship centre with bad coordinates is dropped: ships around the location. */
     CHECK(app_config_from_json("{\"format\":\"multidisplay-innstillinger\",\"version\":1,\"locations\":"

@@ -470,6 +470,37 @@ alone and what the station measured. Heights are in cm over chart datum
 (*sjøkartnull*). Fetched every 30 minutes. Inland there is no data, and the
 screen says so.
 
+### Traffic
+
+Tick **Trafikk** for a location to get a screen with what
+[vegvesen.no/trafikk](https://www.vegvesen.no/trafikk/hvaskjer) shows
+around it, from Statens vegvesen's DATEX II data:
+
+- **A road camera's picture**, refreshed every minute while the screen is
+  on show, with the camera's name, which way it looks, the road and when
+  the picture was taken (marked in orange when over half an hour old). The
+  nearest camera unless another is chosen under **Kamera**: the setup page
+  lists the 40 nearest, with a small picture of the one chosen.
+- **The road weather** measured nearest the camera (within 15 km, else
+  nearest the location): air and road surface temperature, wind and gusts,
+  the road's condition (*Våt veg*, *Snø på vegen*, *Is på vegen*...),
+  friction and visibility where measured.
+- **The traffic messages** in force now within **Radius for
+  trafikkmeldinger (km)** (1-100, default 15), nearest first: what it is
+  (closures in red), the road and where, the text, and how far away. As
+  many as there is room for, then "og N til".
+
+DATEX needs a user and password from Vegvesen, so the display never asks
+Vegvesen itself: the update site's `veg` service (`server/veg/veg.py`)
+holds the login (`DATEX_USER` and `DATEX_PASSWORD` in `server/.env`),
+fetches the messages every 5 minutes, the road weather every 10 and the
+lists of cameras and weather stations daily, and answers at `/veg/`:
+`sted?lat=&lon=&km=&kamera=` (what the screen shows), `kameraer?lat=&lon=`
+(for the setup page) and `bilde?id=&w=&h=` (a camera's picture made the
+screen's size, fetched from Vegvesen at most once a minute). A display
+without an update address can't show the screen, and says so. In backups:
+`traffic_km` and `traffic_camera` per location (`""` = the nearest).
+
 ### Calendar
 
 One calendar screen for the whole display, right after the overview: under

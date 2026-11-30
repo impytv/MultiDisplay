@@ -55,7 +55,7 @@ document.querySelectorAll('.mv').forEach(b=>b.onclick=e=>{e.preventDefault();let
 j=+a.dataset.loc+ +b.dataset.d,o=L[j];if(!o||o.parentNode.hidden)return;
 a.querySelectorAll('input[name]').forEach(x=>{let y=o.querySelector('[name='+x.name.replace(/\d+$/,j)+']');
 if(!y)return;if(x.type=='checkbox'){let c=x.checked;x.checked=y.checked;y.checked=c}else{let v=x.value;x.value=y.value;y.value=v}});
-[a,o].forEach(f=>f.querySelectorAll('input[name^=dep]').forEach(x=>x.dispatchEvent(new Event('change'))));
+[a,o].forEach(f=>f.querySelectorAll('input[name^=dep],input[name^=roadcam]').forEach(x=>x.dispatchEvent(new Event('change'))));
 CS.forEach(C=>{let c=C.value;if(c==a.dataset.loc)C.value=j;else if(c==j)C.value=a.dataset.loc});
 T(a);T(o);S();if(o.parentNode.scrollIntoView)o.parentNode.scrollIntoView({block:'nearest',behavior:'smooth'})});
 /* Add: the first unused block; remove: empty it (it isn't saved). */
@@ -78,6 +78,20 @@ q.onkeydown=e=>{if(e.key=='Enter')e.preventDefault()}}
 L.forEach(f=>{const set=(k,n,a,o)=>{N(f,k+'name').value=n;N(f,k+'lat').value=a;N(f,k+'lon').value=o;T(f)};
 Q(f.querySelector('.plq'),f.querySelector('.plq+.hits'),(n,a,o)=>set('',n,a,o));
 Q(f.querySelector('.spq'),f.querySelector('.spq+.hits'),(n,a,o)=>set('ship',n,a,o))});
+/* The traffic screen's camera: the nearest to the location, listed by the
+update site's veg/ service (data-veg), with a small picture of the one
+chosen; kept in the hidden roadcam field. */
+L.forEach(f=>{let c=f.querySelector('.rcs'),h=N(f,'roadcam'),img=f.querySelector('.rci'),tk=N(f,'rd'),at='';if(!c)return;
+const pic=()=>{let id=h.value||(c.options[1]&&c.options[1].value);img.hidden=!id||!c.dataset.veg;if(!img.hidden)img.src=c.dataset.veg+'bilde?id='+encodeURIComponent(id)+'&w=224&h=168'};
+const fill=l=>{let o='<option value="">Nærmeste kamera'+(l.length?' ('+E(l[0].navn)+')':'')+'</option>';
+l.forEach(k=>o+='<option value="'+E(k.id)+'">'+E(k.navn+(k.retning?' mot '+k.retning:'')+(k.veg?' – '+k.veg:'')+' – '+String(k.km).replace('.',',')+' km')+'</option>');
+if(h.value&&!l.some(k=>k.id==h.value))o+='<option value="'+E(h.value)+'">Valgt kamera ('+E(h.value)+')</option>';c.innerHTML=o;c.value=h.value;pic()};
+const load=()=>{let a=N(f,'lat').value.trim().replace(',','.'),o=N(f,'lon').value.trim().replace(',','.');
+if(!tk.checked||!c.dataset.veg||!a||!o||a+o==at)return;at=a+o;
+fetch(c.dataset.veg+'kameraer?lat='+encodeURIComponent(a)+'&lon='+encodeURIComponent(o)).then(r=>r.ok?r.json():Promise.reject())
+.then(j=>fill(j.kameraer||[])).catch(e=>{at='';fill([]);c.options[0].text='Nærmeste kamera (listen kunne ikke hentes)'})};
+c.onchange=()=>{h.value=c.value;pic();S()};h.addEventListener('change',()=>{at='';load();c.value=h.value;pic()});
+['lat','lon','rd'].forEach(k=>N(f,k).addEventListener('change',load));c.addEventListener('focus',load);if(!c.dataset.veg)c.options[0].text='Nærmeste kamera (trenger oppdateringsadressen)';load()});
 /* Unsaved changes. */
 let dirty=false;function S(){dirty=true;document.getElementById('dirty').textContent='Ulagrede endringer'}
 /* Not settings: the place searches, "Vis passordet" and the backup's checkbox. */

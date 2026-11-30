@@ -22,6 +22,7 @@ void test_config(void);
 void test_air(void);
 void test_yr(void);
 void test_tide(void);
+void test_road(void);
 void test_ical(void);
 void test_sat(void);
 void test_aurora(void);
@@ -48,7 +49,7 @@ int main(int argc, char **argv)
         { "version", test_version }, { "form", test_form },   { "http", test_http },
         { "sun", test_sun },         { "entur", test_entur }, { "adsb", test_adsb },
         { "routes", test_routes },   { "owners", test_owners }, { "config", test_config }, { "air", test_air }, { "yr", test_yr },
-        { "tide", test_tide }, { "ical", test_ical }, { "sat", test_sat }, { "aurora", test_aurora }, { "alerts", test_alerts },
+        { "tide", test_tide }, { "road", test_road }, { "ical", test_ical }, { "sat", test_sat }, { "aurora", test_aurora }, { "alerts", test_alerts },
         { "webauth", test_web_auth }, { "holidays", test_holidays }, { "astro", test_astro }, { "spotify", test_spotify },
         { "sonos", test_sonos }, { "sgp4", test_sgp4 }, { "png", test_png }, { "events", test_own_events }, { "report", test_report }, { "isspass", test_iss_pass },
         { "nbtext", test_nb_text }, { "pics", test_pics }, { "cache", test_cache },

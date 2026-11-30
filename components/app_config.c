@@ -73,6 +73,13 @@ static void sanitize_view_settings(app_config_t *c)
         if (c->rain_km[i] < APP_CONFIG_RAIN_KM_MIN || c->rain_km[i] > APP_CONFIG_RAIN_KM_MAX) {
             c->rain_km[i] = APP_CONFIG_RAIN_KM_DEFAULT;
         }
+        if (c->road_km[i] < APP_CONFIG_ROAD_KM_MIN || c->road_km[i] > APP_CONFIG_ROAD_KM_MAX) {
+            c->road_km[i] = APP_CONFIG_ROAD_KM_DEFAULT;
+        }
+        c->road_cam[i][APP_CONFIG_ROAD_CAM_MAX - 1] = '\0';
+        if (!app_config_road_cam_valid(c->road_cam[i])) {
+            c->road_cam[i][0] = '\0'; /* the nearest */
+        }
         if (c->ship_min_len_m[i] > APP_CONFIG_SHIP_MIN_LEN_MAX) {
             c->ship_min_len_m[i] = 0;
         }
@@ -260,6 +267,7 @@ static void seed_defaults(app_config_t *out)
         out->radar_km[i] = APP_CONFIG_RADAR_KM_DEFAULT;
         out->ship_km[i] = APP_CONFIG_SHIP_KM_DEFAULT;
         out->rain_km[i] = APP_CONFIG_RAIN_KM_DEFAULT;
+        out->road_km[i] = APP_CONFIG_ROAD_KM_DEFAULT;
     }
     out->xmas = APP_XMAS_SEASON; /* decorated through Christmas unless turned off */
 }
@@ -316,6 +324,16 @@ esp_err_t app_config_load(app_config_t *out)
         for (int i = 0; i < APP_CONFIG_MAX_LOCATIONS; i++) {
             out->rain_km[i] = APP_CONFIG_RAIN_KM_DEFAULT;
         }
+    }
+    len = sizeof(out->road_km);
+    if (nvs_get_blob(h, "roadkms", out->road_km, &len) != ESP_OK || len != sizeof(out->road_km)) {
+        for (int i = 0; i < APP_CONFIG_MAX_LOCATIONS; i++) {
+            out->road_km[i] = APP_CONFIG_ROAD_KM_DEFAULT;
+        }
+    }
+    len = sizeof(out->road_cam); /* the nearest cameras if never saved */
+    if (nvs_get_blob(h, "roadcams", out->road_cam, &len) != ESP_OK || len != sizeof(out->road_cam)) {
+        memset(out->road_cam, 0, sizeof(out->road_cam));
     }
     len = sizeof(out->ship_min_len_m);
     if (nvs_get_blob(h, "shipminlens", out->ship_min_len_m, &len) != ESP_OK ||
@@ -462,8 +480,9 @@ esp_err_t app_config_load(app_config_t *out)
     ESP_LOGI(TAG, "ISS: %s%s, marking %s", out->iss_show ? "shown" : "not shown",
              out->iss_rotate ? ", in the rotation" : "", out->iss_loc ? out->locations[out->iss_loc - 1].name : "none");
     for (int i = 0; i < out->location_count; i++) {
-        ESP_LOGI(TAG, "  [%d] %s: show%s%s%s%s%s%s%s%s%s, radar range %u km, ship range %u km around '%s', "
-                 "ships from %u m (%u m within %u km), rain range %u km, departures '%s', rotation 0x%03x",
+        ESP_LOGI(TAG, "  [%d] %s: show%s%s%s%s%s%s%s%s%s%s, radar range %u km, ship range %u km around '%s', "
+                 "ships from %u m (%u m within %u km), rain range %u km, departures '%s', "
+                 "traffic %u km, camera '%s', rotation 0x%03x",
                  i, out->locations[i].name,
                  (out->show[i] & APP_SHOW_WEATHER) ? " weather" : "",
                  (out->show[i] & APP_SHOW_RADAR) ? " radar" : "",
@@ -474,9 +493,10 @@ esp_err_t app_config_load(app_config_t *out)
                  (out->show[i] & APP_SHOW_AIR) ? " air" : "",
                  (out->show[i] & APP_SHOW_TIDE) ? " tide" : "",
                  (out->show[i] & APP_SHOW_SAT) ? " satellite" : "",
+                 (out->show[i] & APP_SHOW_ROAD) ? " traffic" : "",
                  out->radar_km[i], out->ship_km[i], app_config_ship_centre(out, i)->name, out->ship_min_len_m[i],
                  out->ship_near_min_len_m[i], out->ship_near_km[i], out->rain_km[i],
-                 out->departures[i], out->auto_show[i]);
+                 out->departures[i], out->road_km[i], out->road_cam[i], out->auto_show[i]);
     }
     return ESP_OK;
 }
@@ -509,6 +529,8 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_blob(h, "shipat", cfg->ship_at, sizeof(cfg->ship_at));
     if (err == ESP_OK) err = nvs_set_blob(h, "rainkms", cfg->rain_km, sizeof(cfg->rain_km));
     if (err == ESP_OK) err = nvs_set_blob(h, "deps", cfg->departures, sizeof(cfg->departures));
+    if (err == ESP_OK) err = nvs_set_blob(h, "roadkms", cfg->road_km, sizeof(cfg->road_km));
+    if (err == ESP_OK) err = nvs_set_blob(h, "roadcams", cfg->road_cam, sizeof(cfg->road_cam));
     if (err == ESP_OK) err = save_bits(h, "autoshow", "autoshowhi", cfg->auto_show);
     if (err == ESP_OK) err = nvs_set_u16(h, "autoidle", cfg->auto_idle_min);
     if (err == ESP_OK) err = nvs_set_u16(h, "autodwell", cfg->auto_dwell_s);
@@ -694,6 +716,25 @@ void app_config_report_url(const char *ota_url, char *out, size_t out_len)
 void app_config_share_url(const char *ota_url, char *out, size_t out_len)
 {
     site_url(ota_url, false, "deling/", out, out_len);
+}
+
+bool app_config_road_cam_valid(const char *id)
+{
+    if (strlen(id) >= APP_CONFIG_ROAD_CAM_MAX) {
+        return false;
+    }
+    for (const char *p = id; *p; p++) {
+        if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || *p == '_' ||
+              *p == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void app_config_road_url(const char *ota_url, char *out, size_t out_len)
+{
+    site_url(ota_url, false, "veg/", out, out_len);
 }
 
 void app_config_radio_url(const char *ota_url, const char *file, char *out, size_t out_len)

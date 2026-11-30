@@ -756,3 +756,14 @@ after boot and the update rolled back.
 *Lesson:* anything in LVGL context (timers, event callbacks) must not call
 `esp_ota_*` or map flash; use a flag the weather task keeps
 (`s_firmware_kept`).
+
+### PSRAM headroom is smaller than the chip (1.42.0)
+
+The traffic screen first decoded each new camera picture into a second
+300 KB buffer, so the old one could stay on show meanwhile. `/status` on
+the display showed only ~970 KB of PSRAM free after a day with the
+satellite, radar and picture screens in use, so two such buffers at once
+could fail. It now decodes in place under the adapter lock (tens of ms)
+and gives the buffer back on other screens (`road_release`).
+*Lesson:* read `psram_ledig` and `psram_lavest` on the real display
+before choosing a double buffer; 8 MB on the chip is not 8 MB to spare.
