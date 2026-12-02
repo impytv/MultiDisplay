@@ -1122,7 +1122,8 @@ denne uken** or **med neste uke**, with their week numbers - the channel
 picker), the room (from the rooms the display has found; the page looks
 for them if it knows none yet) and the volume (1-100). Saving writes NVS
 (namespace `alarm`) at once, no restart; each form carries the list's
-generation, so one changed in another browser meanwhile is refused.
+generation, so one changed in another browser meanwhile is refused. The form for a new one is folded under **Legg til en alarm**
+(open when there are none), so it isn't taken for a saved alarm.
 
 Every other week alternates on the weeks counted from 1970, not on the
 ISO week number, so it keeps alternating across New Year (2026 has a week

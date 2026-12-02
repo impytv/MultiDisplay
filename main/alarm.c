@@ -602,7 +602,14 @@ static void new_alarm(alarm_t *a)
 static char *build_form(char *p, char *end, int slot, int idx, const alarm_t *a, const char *err, uint32_t gen,
                         char (*rooms)[48], int n_rooms, time_t now)
 {
-    p = buf_append(p, end, "<h2 id=a%d>%s %d</h2>", slot + 1, idx >= 0 ? "Alarm" : "Ny alarm", slot + 1);
+    if (idx >= 0) {
+        p = buf_append(p, end, "<h2 id=a%d>Alarm %d</h2>", slot + 1, slot + 1);
+    } else {
+        /* Folded away unless there are none or it came back with an error,
+         * so it isn't taken for an alarm already saved. */
+        const bool open = slot == 0 || (err != NULL && err[0]);
+        p = buf_append(p, end, "<details class=add%s><summary>Legg til en alarm</summary>", open ? " open" : "");
+    }
     if (idx >= 0 && a->on && now > PLAUSIBLE_EPOCH_S) {
         char when[64];
         const time_t next = alarm_next(a, now);
@@ -665,6 +672,9 @@ static char *build_form(char *p, char *end, int slot, int idx, const alarm_t *a,
                    "oninput=\"this.nextElementSibling.textContent=this.value\"><output>%u</output></div>"
                    "<button type=submit>%s</button></form>",
                    a->volume, a->volume, idx >= 0 ? "Lagre" : "Legg til");
+    if (idx < 0) {
+        p = buf_append(p, end, "</details>");
+    }
     if (idx >= 0) {
         p = buf_append(p, end,
                        "<form method=post action=/alarmer/slett onsubmit=\"return confirm('Slette alarm %d?')\">"
@@ -679,7 +689,8 @@ static const char PAGE_STYLE[] =
     "<style>p.err{color:var(--err);margin:.4rem 0}p.ok{color:var(--acc);font-weight:600}"
     ".vol{display:flex;gap:.8rem;align-items:center}.vol input{flex:1}.vol output{min-width:2.5rem;text-align:right}"
     "button.del{background:none;color:var(--err);padding:0;width:auto;margin:.2rem 0 1rem}"
-    "h2{margin-top:1.6rem}</style>";
+    "h2{margin-top:1.6rem}details.add{margin-top:1.6rem}details.add>summary{font-size:1.15rem;font-weight:600;"
+    "cursor:pointer;color:var(--acc)}</style>";
 
 static esp_err_t send_page(httpd_req_t *req, const form_t *f, const char *ok)
 {
