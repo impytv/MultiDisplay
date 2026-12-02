@@ -54,6 +54,7 @@ static const char *TAG = "alarm";
 #define AL_PLAY_MS    (60 * 60 * 1000) /* "Stopp" shown this long after a start */
 #define AL_POLL_MS    30000
 #define AL_NOTE_MS    15000
+#define AL_CMD_MS     15000            /* a tap not seen to in this long is dropped */
 #define AL_RTC_MAGIC  0xA1A2B0C5u
 
 /* The alarms, as saved. s_lock; s_gen counts the changes. */
@@ -67,6 +68,7 @@ static time_t s_checked;            /* alarms due up to this have been seen to *
 static time_t s_pending[ALARM_MAX]; /* due, not started yet; 0 = none */
 static time_t s_retry_at[ALARM_MAX];
 static uint32_t s_pending_gen;      /* the list s_pending is for */
+static EXT_RAM_BSS_ATTR alarm_t s_pending_al[ALARM_MAX]; /* the alarm each is for */
 static volatile bool s_want_rooms;  /* the page found no speakers: look for them */
 RTC_NOINIT_ATTR static uint32_t s_rtc_magic;
 RTC_NOINIT_ATTR static int64_t s_rtc_checked;
@@ -225,7 +227,23 @@ void alarm_service(bool sonos_shown)
     uint32_t gen;
     const int n = copy_alarms(al, &gen);
     if (gen != s_pending_gen) {
-        memset(s_pending, 0, sizeof(s_pending)); /* the list changed under them */
+        /* The list changed: those pending kept with their alarm where it is
+         * still there unchanged (by content, its place may have moved),
+         * dropped where it was changed or deleted. s_checked has passed
+         * their time, so they wouldn't be found again. */
+        time_t pend[ALARM_MAX] = { 0 }, retry[ALARM_MAX] = { 0 };
+        for (int j = 0; j < ALARM_MAX; j++) {
+            for (int i = 0; s_pending[j] != 0 && i < n; i++) {
+                if (pend[i] == 0 && memcmp(&al[i], &s_pending_al[j], sizeof(alarm_t)) == 0) {
+                    pend[i] = s_pending[j];
+                    retry[i] = s_retry_at[j];
+                    break;
+                }
+            }
+        }
+        memcpy(s_pending, pend, sizeof(pend));
+        memcpy(s_retry_at, retry, sizeof(retry));
+        memcpy(s_pending_al, al, sizeof(s_pending_al));
         s_pending_gen = gen;
     }
     for (int i = 0; i < n; i++) {
@@ -235,6 +253,7 @@ void alarm_service(bool sonos_shown)
                      al[i].radio, al[i].room, al[i].volume);
             s_pending[i] = due;
             s_retry_at[i] = 0;
+            s_pending_al[i] = al[i];
         }
     }
     s_checked = now;
@@ -323,6 +342,15 @@ static big_clock_t s_clock;
 typedef enum { CMD_NONE, CMD_TEST, CMD_STOP } cmd_t;
 static cmd_t s_cmd[ALARM_MAX];
 static bool s_busy[ALARM_MAX]; /* a command on its way */
+static uint32_t s_cmd_tick[ALARM_MAX];
+
+/* Drop the taps not seen to (adapter lock held): they would otherwise wait
+ * for the screen and play the radio when it is next shown. */
+static void drop_cmds(void)
+{
+    memset(s_cmd, 0, sizeof(s_cmd));
+    memset(s_busy, 0, sizeof(s_busy));
+}
 
 static void clock_timer_cb(lv_timer_t *t)
 {
@@ -474,6 +502,7 @@ static void show(void)
 
 void alarm_enter(void)
 {
+    drop_cmds(); /* from an earlier visit */
     big_clock_set(&s_clock, time(NULL));
     lv_label_set_text(g_status_label, "");
     show();
@@ -490,6 +519,7 @@ bool alarm_tap(int x, int y)
             y < by + AL_BTN_H + AL_TAP_PAD) {
             if (!s_busy[i]) {
                 s_cmd[i] = s_play[i].on ? CMD_STOP : CMD_TEST;
+                s_cmd_tick[i] = lv_tick_get();
                 s_busy[i] = true;
                 show();
                 app_wake_poll();
@@ -507,6 +537,14 @@ uint32_t alarm_poll(int for_view)
     if (esp_lv_adapter_lock(-1) != ESP_OK) {
         return AL_POLL_MS;
     }
+    const uint32_t tick = lv_tick_get();
+    for (int i = 0; i < ALARM_MAX; i++) {
+        if (s_cmd[i] != CMD_NONE && tick - s_cmd_tick[i] >= AL_CMD_MS) {
+            ESP_LOGW(TAG, "Alarm %d: a tap %lu ms old dropped", i + 1, (unsigned long)(tick - s_cmd_tick[i]));
+            s_cmd[i] = CMD_NONE;
+            s_busy[i] = false;
+        }
+    }
     memcpy(cmds, s_cmd, sizeof(cmds));
     memcpy(play, s_play, sizeof(play));
     memset(s_cmd, 0, sizeof(s_cmd));
@@ -522,7 +560,9 @@ uint32_t alarm_poll(int for_view)
         used = true;
         esp_err_t err = ESP_ERR_INVALID_STATE;
         sonos_room_t room;
-        if (cmds[i] == CMD_STOP) {
+        if (cmds[i] == CMD_STOP && !play[i].on) {
+            err = ESP_OK; /* deleted or timed out meanwhile: nothing of ours to stop */
+        } else if (cmds[i] == CMD_STOP) {
             err = sonos_command(&play[i].room, SONOS_STOP, 0);
             ESP_LOGI(TAG, "Alarm %d stopped in %s: %s", i + 1, play[i].room.name, esp_err_to_name(err));
         } else if (i < n) {
@@ -623,10 +663,14 @@ static char *build_form(char *p, char *end, int slot, int idx, const alarm_t *a,
     }
     p = buf_append(p, end,
                    "<form method=post action=/alarmer><input type=hidden name=i value=%d>"
-                   "<input type=hidden name=g value=%lu><div class=chk><label><input type=checkbox name=on value=1%s>"
+                   "<input type=hidden name=g value=%lu>%s<div class=chk><label><input type=checkbox name=on value=1%s>"
                    "P&aring;</label></div><label>Klokkeslett</label><input name=tid maxlength=5 inputmode=numeric "
                    "placeholder=07:00 required value=\"%02u:%02u\"><label>Dager</label><div class=chk>",
-                   idx, (unsigned long)gen, a->on ? " checked" : "", a->hour, a->minute);
+                   idx, (unsigned long)gen,
+                   now >= PLAUSIBLE_EPOCH_S ? (alarm_week_parity(now) ? "<input type=hidden name=p value=1>"
+                                                                       : "<input type=hidden name=p value=0>")
+                                            : "",
+                   a->on ? " checked" : "", a->hour, a->minute);
     for (int d = 0; d < 7; d++) {
         p = buf_append(p, end, "<label><input type=checkbox name=d%d value=1%s>%s</label>", d,
                        a->days & (1 << d) ? " checked" : "", DAY_SHORT_HTML[d]);
@@ -729,7 +773,7 @@ static esp_err_t send_page(httpd_req_t *req, const form_t *f, const char *ok)
     alarm_t al[ALARM_MAX];
     uint32_t gen;
     const int n = copy_alarms(al, &gen);
-    if (f != NULL && f->idx >= n) {
+    if (f != NULL && (f->idx >= n || (f->idx < 0 && n >= ALARM_MAX))) { /* no form to show it in */
         p = buf_append(p, end, "<p class=err>%s</p>", f->err);
     }
     for (int i = 0; i < n; i++) {
@@ -811,14 +855,27 @@ static esp_err_t h_save(httpd_req_t *req)
         a->days |= form_field(body, key, v, sizeof(v)) ? (uint8_t)(1 << d) : 0;
     }
     const int rep = form_field(body, "rep", v, sizeof(v)) ? atoi(v) : 1;
-    const int cp = alarm_week_parity(time(NULL));
+    /* "This week" as the page showed it, not as it is now: past Sunday
+     * midnight it would be the other one. */
+    const time_t now = time(NULL);
+    const int cp = form_field(body, "p", v, sizeof(v)) && (v[0] == '0' || v[0] == '1') ? v[0] - '0'
+                   : now >= PLAUSIBLE_EPOCH_S                                        ? alarm_week_parity(now)
+                                                                                     : -1;
     a->every = rep == 2 || rep == 3 ? 2 : 1;
-    a->parity = (uint8_t)(rep == 3 ? !cp : rep == 2 ? cp : 0);
+    a->parity = (uint8_t)(cp < 0 ? 0 : rep == 3 ? !cp : rep == 2 ? cp : 0);
     form_field(body, "kanal", a->radio, sizeof(a->radio));
     form_field(body, "rom", a->room, sizeof(a->room));
     const int vol = form_field(body, "vol", v, sizeof(v)) ? atoi(v) : ALARM_VOLUME_DEFAULT;
     a->volume = (uint8_t)(vol < 1 ? 1 : vol > 100 ? 100 : vol);
 
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool stale = gen != s_gen || f.idx >= s_n || (f.idx < 0 && s_n >= ALARM_MAX);
+    xSemaphoreGive(s_lock);
+    if (stale) {
+        /* Before the form's own errors: shown again with the list as it is
+         * now, it would be saved over another alarm. */
+        return send_page(req, &(form_t){ .idx = ALARM_MAX, .err = ERR_CHANGED }, NULL);
+    }
     if (hm < 0) {
         f.err = "Skriv klokkeslettet som for eksempel 06:30.";
     } else if (a->days == 0) {
@@ -827,6 +884,8 @@ static esp_err_t h_save(httpd_req_t *req)
         f.err = "Velg en h&oslash;yttaler.";
     } else if (find_radio(a->radio) == NULL) {
         f.err = "Velg en radiokanal.";
+    } else if (a->every == 2 && cp < 0) {
+        f.err = "Skjermen vet ikke hva klokken er enn&aring;, s&aring; annenhver uke kan ikke velges n&aring;.";
     } else if (!alarm_valid(a)) {
         f.err = "Alarmen er ikke hel.";
     }
@@ -901,6 +960,7 @@ static esp_err_t h_delete(httpd_req_t *req)
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         /* The buttons follow the list: what played is the screen's no longer. */
         memset(s_play, 0, sizeof(s_play));
+        drop_cmds();
         show();
         esp_lv_adapter_unlock();
     }

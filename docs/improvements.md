@@ -1506,3 +1506,22 @@ Review of the nickname change and the service, for security and speed
 - [ ] **195. An alarm that fails gives up silently after five minutes.**
   The log says so, but nothing on the screen or the page; a note on the
   alarm screen ("Alarmen 06:30 fikk ikke startet") would show it.
+
+### Review fixes (1.43.2)
+
+- [x] **196. A retrying alarm was dropped by any save on the page.** A
+  change to the list cleared the pending starts, and the time last looked
+  had passed them; now they are kept with their alarm, matched by content.
+- [x] **197. A Test tap could play the radio hours later.** A tap the
+  weather task hadn't seen to waited for the alarm screen's next showing;
+  now taps older than 15 s, or from an earlier visit, are dropped.
+- [x] **198. Saving after a form error could overwrite another alarm.** A
+  list changed elsewhere is now caught before the form's own errors.
+- [x] **199. A failed add to a list filled meanwhile showed no message.**
+- [x] **200. "Every other week" could land on the other weeks** when saved
+  past Sunday midnight, or before the clock was set; the week is now taken
+  from the page as shown, and refused without a clock.
+- [x] **201. "Stopp" after a delete was sent to no speaker.** It is now
+  skipped when nothing of the alarm's plays, and a delete drops the taps.
+- [x] **202. A backup with a radio channel unknown to the firmware was
+  restored** and the alarm never rang; it is now refused with a reason.

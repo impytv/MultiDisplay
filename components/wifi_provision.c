@@ -2015,6 +2015,26 @@ static esp_err_t h_config_get(httpd_req_t *req)
     return err;
 }
 
+/* Whether the backup's alarms all name a channel this firmware has: one
+ * that doesn't would never ring. */
+static bool alarm_radios_known(const alarm_t *al, int n, char *why, size_t len)
+{
+    int count = 0;
+    const sonos_radio_t *radios = sonos_radios(&count);
+    for (int i = 0; i < n; i++) {
+        bool found = false;
+        for (int k = 0; k < count && !found; k++) {
+            found = strcmp(radios[k].key, al[i].radio) == 0;
+        }
+        if (!found) {
+            snprintf(why, len, "Alarm %d i filen har en radiokanal skjermen ikke kjenner (%.24s).", i + 1,
+                     al[i].radio);
+            return false;
+        }
+    }
+    return true;
+}
+
 /* A backup with settings for five locations and 100 events (about 25 KB). */
 #define BACKUP_BODY_MAX (64 * 1024)
 
@@ -2056,7 +2076,8 @@ static esp_err_t h_config_put(httpd_req_t *req)
     alarm_t al[ALARM_MAX];
     int n_al = -2;
     bool ok = app_config_from_json(body, cfg, ev, &n_ev, why, sizeof(why)) &&
-              (n_al = app_config_alarms_from_json(body, al, why, sizeof(why))) != -1 && app_config_save(cfg) == ESP_OK;
+              (n_al = app_config_alarms_from_json(body, al, why, sizeof(why))) != -1 &&
+              alarm_radios_known(al, n_al, why, sizeof(why)) && app_config_save(cfg) == ESP_OK;
     /* An older backup without them keeps the events there are. */
     if (ok && n_ev >= 0 && own_save(ev, n_ev) != ESP_OK) {
         snprintf(why, sizeof(why), "Innstillingene er lagret, men ikke hendelsene.");
