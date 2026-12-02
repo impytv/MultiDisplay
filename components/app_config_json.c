@@ -27,6 +27,21 @@ static void add_hhmm(cJSON *o, const char *key, uint16_t min)
 
 char *app_config_to_json(const app_config_t *c, bool secrets, const own_event_t *events, int n_events)
 {
+    return app_config_to_json_alarms(c, secrets, events, n_events, NULL, -1);
+}
+
+int app_config_alarms_from_json(const char *json, alarm_t *a, char *err, size_t err_len)
+{
+    cJSON *root = cJSON_Parse(json);
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(root, "alarms");
+    const int n = list == NULL ? -2 : alarm_from_json(list, a, err, err_len);
+    cJSON_Delete(root);
+    return n;
+}
+
+char *app_config_to_json_alarms(const app_config_t *c, bool secrets, const own_event_t *events, int n_events,
+                                const alarm_t *alarms, int n_alarms)
+{
     cJSON *root = cJSON_CreateObject();
     if (root == NULL) {
         return NULL;
@@ -119,6 +134,10 @@ char *app_config_to_json(const app_config_t *c, bool secrets, const own_event_t 
     cJSON_AddBoolToObject(iss, "rotate", c->iss_rotate);
     cJSON_AddNumberToObject(iss, "location", c->iss_loc); /* 1 = the first, 0 = none */
 
+    cJSON *al = cJSON_AddObjectToObject(root, "alarm_screen");
+    cJSON_AddBoolToObject(al, "show", c->al_show);
+    cJSON_AddBoolToObject(al, "rotate", c->al_rotate);
+
     cJSON *pic = cJSON_AddObjectToObject(root, "pictures");
     cJSON_AddBoolToObject(pic, "show", c->pic_show);
     cJSON_AddBoolToObject(pic, "rotate", c->pic_rotate);
@@ -159,6 +178,14 @@ char *app_config_to_json(const app_config_t *c, bool secrets, const own_event_t 
             return NULL;
         }
         cJSON_AddItemToObject(root, "events", ev);
+    }
+    if (n_alarms >= 0) {
+        cJSON *al = alarm_to_json(alarms, n_alarms);
+        if (al == NULL) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+        cJSON_AddItemToObject(root, "alarms", al);
     }
     char *text = cJSON_Print(root);
     cJSON_Delete(root);
@@ -328,6 +355,9 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
     get_bool(iss, "show", &c->iss_show);
     get_bool(iss, "rotate", &c->iss_rotate);
     get_u8(iss, "location", &c->iss_loc);
+    const cJSON *al = cJSON_GetObjectItemCaseSensitive(root, "alarm_screen");
+    get_bool(al, "show", &c->al_show);
+    get_bool(al, "rotate", &c->al_rotate);
     const cJSON *pic = cJSON_GetObjectItemCaseSensitive(root, "pictures");
     get_bool(pic, "show", &c->pic_show);
     get_bool(pic, "rotate", &c->pic_rotate);

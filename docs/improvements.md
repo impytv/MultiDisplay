@@ -1491,3 +1491,18 @@ Review of the nickname change and the service, for security and speed
   is open (NLOD) and nginx limits each sender to 30 requests a minute, but
   the pictures are made and fetched from Vegvesen on demand. If it is
   misused, require the display's signature as deling/ does.
+
+## Alarms (1.43.0)
+
+- [ ] **193. An alarm can't be stopped from the display unless the alarm
+  screen is shown.** "Stopp" is on the alarm screen only; one woken by it
+  stops it on the speaker or in the Sonos app. Switching to the alarm
+  screen (and lighting the display) when an alarm rings would help, if
+  wanted.
+- [ ] **194. Only the built-in radio channels can be chosen.** Sonos
+  favourites and Spotify playlists, which the Sonos screen can start,
+  would need their address kept with the alarm (a favourite's metadata is
+  up to 1 KB).
+- [ ] **195. An alarm that fails gives up silently after five minutes.**
+  The log says so, but nothing on the screen or the page; a note on the
+  alarm screen ("Alarmen 06:30 fikk ikke startet") would show it.

@@ -24,6 +24,7 @@
 #include "adsb_client.h"
 #include "ais_client.h"
 #include "app.h"
+#include "alarm.h"
 #include "departures.h"
 #include "air.h"
 #include "calendar.h"
@@ -123,7 +124,7 @@ typedef struct {
 /* The screens one for the display (overview, calendar, month, clock,
  * Spotify, Sonos, Europe, ISS, pictures), and the most a location can have
  * (build_stops' order[]). */
-#define STOPS_GLOBAL  9
+#define STOPS_GLOBAL  10
 #define STOPS_PER_LOC 10
 static view_stop_t s_stops[STOPS_GLOBAL + STOPS_PER_LOC * APP_CONFIG_MAX_LOCATIONS];
 static int s_stop_count;
@@ -165,6 +166,7 @@ static lv_obj_t *s_sonos_root;    /* the Sonos screen; only if shown */
 static lv_obj_t *s_sat_root;      /* the satellite image; only if Europe or a close-up is shown */
 static lv_obj_t *s_iss_root;      /* the ISS screen; only if shown */
 static lv_obj_t *s_pic_root;      /* the picture screen; likewise */
+static lv_obj_t *s_alarm_root;    /* the alarm screen; likewise */
 static lv_obj_t *s_tap_layer;     /* full-screen tap catcher; also the night-dim overlay */
 static volatile bool s_night_dim; /* inside the night window (see nightly_housekeeping) */
 static volatile bool s_backlight_on = true; /* written in the LVGL task, read by the weather task too */
@@ -352,6 +354,9 @@ static void build_stops(void)
     if (g_cfg->pic_show) {
         s_stops[s_stop_count++] = (view_stop_t){ STOP_PICTURES, 0 };
     }
+    if (g_cfg->al_show) {
+        s_stops[s_stop_count++] = (view_stop_t){ STOP_ALARM, 0 };
+    }
     static const struct {
         uint16_t show;
         uint8_t kind;
@@ -402,7 +407,7 @@ static void show_view(stop_kind_t kind)
 {
     lv_obj_t *const roots[] = { s_overview_root, s_detail_root, s_radar_root, s_dep_root, s_air_root, s_week_root,
                                 s_tide_root, s_cal_root, s_month_root, s_clock_root, s_spotify_root, s_sonos_root, s_sat_root,
-                                s_iss_root, s_pic_root, s_road_root };
+                                s_iss_root, s_pic_root, s_road_root, s_alarm_root };
     lv_obj_t *shown = (kind == STOP_OVERVIEW) ? s_overview_root
                     : (kind == STOP_WEATHER) ? s_detail_root
                     : (kind == STOP_DEPARTURES) ? s_dep_root
@@ -417,6 +422,7 @@ static void show_view(stop_kind_t kind)
                     : (kind == STOP_SONOS) ? s_sonos_root
                     : (kind == STOP_ISS) ? s_iss_root
                     : (kind == STOP_PICTURES) ? s_pic_root
+                    : (kind == STOP_ALARM) ? s_alarm_root
                     : (kind == STOP_SAT_EUROPE || kind == STOP_SAT) ? s_sat_root : s_radar_root;
     for (size_t k = 0; k < sizeof(roots) / sizeof(roots[0]); k++) {
         if (roots[k] == NULL) {
@@ -506,6 +512,9 @@ static void view_enter(int idx)
     case STOP_PICTURES:
         pictures_enter();
         break;
+    case STOP_ALARM:
+        alarm_enter();
+        break;
     }
 }
 
@@ -568,7 +577,7 @@ static const char *const STOP_TITLES[] = {
     [STOP_TIDE] = "Tidevann", [STOP_CALENDAR] = "Kalender", [STOP_SAT_EUROPE] = "Europa",
     [STOP_SAT] = "Satellitt", [STOP_MONTH] = "M\xC3\xA5ned", [STOP_CLOCK] = "Klokke",
     [STOP_SPOTIFY] = "Spotify", [STOP_SONOS] = "Sonos", [STOP_ISS] = "ISS",
-    [STOP_PICTURES] = "Bilder", [STOP_ROAD] = "Trafikk",
+    [STOP_PICTURES] = "Bilder", [STOP_ROAD] = "Trafikk", [STOP_ALARM] = "Alarmer",
 };
 
 static void nav_close(void)
@@ -719,6 +728,8 @@ static bool screen_own_tap(int x, int y)
         return spotify_tap(x, y);
     case STOP_SONOS:
         return sonos_tap(x, y);
+    case STOP_ALARM:
+        return alarm_tap(x, y);
     default:
         return false;
     }
@@ -816,6 +827,9 @@ static bool stop_in_rotation(int i)
     if (st->kind == STOP_PICTURES) {
         return g_cfg->pic_rotate;
     }
+    if (st->kind == STOP_ALARM) {
+        return g_cfg->al_rotate;
+    }
     return (g_cfg->auto_show[st->loc] & bit[st->kind]) != 0;
 }
 
@@ -870,7 +884,7 @@ static const char *const STOP_NAMES[] = {
     [STOP_TIDE] = "tidevann", [STOP_CALENDAR] = "kalender", [STOP_SAT_EUROPE] = "europa",
     [STOP_SAT] = "satellitt", [STOP_MONTH] = "maned", [STOP_CLOCK] = "klokke",
     [STOP_SPOTIFY] = "spotify", [STOP_SONOS] = "sonos", [STOP_ISS] = "iss",
-    [STOP_PICTURES] = "bilder", [STOP_ROAD] = "trafikk",
+    [STOP_PICTURES] = "bilder", [STOP_ROAD] = "trafikk", [STOP_ALARM] = "alarm",
 };
 
 static esp_err_t screen_send_list(httpd_req_t *req)
@@ -1097,6 +1111,9 @@ static void build_ui(lv_obj_t *screen)
     if (g_cfg->pic_show) {
         s_pic_root = pictures_build(screen);
     }
+    if (g_cfg->al_show) {
+        s_alarm_root = alarm_build(screen);
+    }
 
     /* Created after the screens so it sits on top of whichever is shown:
      * loading/error text, centered over the screen until data lands. */
@@ -1316,6 +1333,7 @@ static void yr_weather_task(void *arg)
     spotify_add_handlers();
     events_add_handlers();
     pictures_add_handlers();
+    alarm_add_handlers();
     sonos_events_add_handler();
     diag_start();
     report_start();
@@ -1431,6 +1449,9 @@ static void yr_weather_task(void *arg)
             }
         }
 
+        /* The alarms ring whatever is on show, and in the dark. */
+        alarm_service(stop->kind == STOP_SONOS);
+
         uint32_t wait_ms;
         const bool dark = !s_backlight_on && !firmware_on_trial();
         if (dark) {
@@ -1485,6 +1506,9 @@ static void yr_weather_task(void *arg)
             case STOP_PICTURES:
                 wait_ms = pictures_poll(active_view);
                 break;
+            case STOP_ALARM:
+                wait_ms = alarm_poll(active_view);
+                break;
             default:
                 wait_ms = weather_poll(stop->kind == STOP_OVERVIEW, stop->loc, refetch_sel, active_view);
                 refetch_sel = false;
@@ -1523,6 +1547,9 @@ static void yr_weather_task(void *arg)
          * power cycle, crash - comes back showing the screen last picked by
          * tap instead of the overview, save it once it has been shown for
          * LAST_VIEW_SAVE_MS: waking for that alone, not to poll again. */
+        /* Round again in time for the next alarm. */
+        const uint32_t alarm_ms = alarm_wait_ms();
+        wait_ms = alarm_ms < wait_ms ? alarm_ms : wait_ms;
         const TickType_t poll_at = xTaskGetTickCount() + pdMS_TO_TICKS(wait_ms);
         for (;;) {
             const TickType_t now = xTaskGetTickCount();
@@ -1607,6 +1634,7 @@ void app_main(void)
     assert(g_cfg != NULL);
     app_config_load(g_cfg);
     events_init();
+    alarm_init();
     sd_card_init();
     yr_client_set_contact_email(g_cfg->yr_email);
     char sp_redirect[160];

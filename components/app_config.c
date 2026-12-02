@@ -175,6 +175,8 @@ static void sanitize_view_settings(app_config_t *c)
     c->so_dark = c->so_dark ? 1 : 0;
     c->iss_show = c->iss_show ? 1 : 0;
     c->iss_rotate = c->iss_rotate ? 1 : 0;
+    c->al_show = c->al_show ? 1 : 0;
+    c->al_rotate = c->al_rotate ? 1 : 0;
     c->pic_show = c->pic_show ? 1 : 0;
     c->pic_rotate = c->pic_rotate ? 1 : 0;
     {
@@ -422,6 +424,8 @@ esp_err_t app_config_load(app_config_t *out)
     nvs_get_u8(h, "issshow", &out->iss_show); /* no ISS screen if never saved */
     nvs_get_u8(h, "issrot", &out->iss_rotate);
     nvs_get_u8(h, "issloc", &out->iss_loc); /* the first location if never saved */
+    nvs_get_u8(h, "alshow", &out->al_show); /* no alarm screen if never saved */
+    nvs_get_u8(h, "alrot", &out->al_rotate);
     nvs_get_u8(h, "picshow", &out->pic_show); /* no picture screen if never saved */
     nvs_get_u8(h, "picrot", &out->pic_rotate);
     nvs_get_u16(h, "picsec", &out->pic_secs); /* the default if never saved */
@@ -588,6 +592,8 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(h, "issshow", cfg->iss_show ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "issrot", cfg->iss_rotate ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "issloc", cfg->iss_loc);
+    if (err == ESP_OK) err = nvs_set_u8(h, "alshow", cfg->al_show ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_u8(h, "alrot", cfg->al_rotate ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "picshow", cfg->pic_show ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "picrot", cfg->pic_rotate ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u16(h, "picsec", cfg->pic_secs);

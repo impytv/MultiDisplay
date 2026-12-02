@@ -617,6 +617,16 @@ static char *build_page(const app_config_t *cfg)
     }
     p = buf_append(p, end, "</select><small>Stedet vises som en hvit prikk med navnet.</small></details>");
     p = build_pictures(p, end, cfg);
+    p = buf_append(p, end,
+                  "<details class=sec><summary>Alarmer</summary>"
+                  "<div class=chk><label><input type=checkbox name=alshow value=1%s>"
+                  "Vis alarmene</label><label><input type=checkbox name=alrot value=1%s>"
+                  "i automatisk bytte</label></div>"
+                  "<small>Opptil tre alarmer som starter en radiokanal p&aring; en Sonos-h&oslash;yttaler, "
+                  "som en egen skjerm etter bildene, med en knapp for &aring; pr&oslash;ve kanalen og volumet. "
+                  "Alarmene stilles inn p&aring; <a href=/alarmer>Alarmer</a>, og ringer ogs&aring; n&aring;r "
+                  "skjermen ikke vises.</small></details>",
+                  cfg->al_show ? " checked" : "", cfg->al_rotate ? " checked" : "");
     p = buf_append(p, end, "<h2>Innstillinger</h2>");
 
     /* Look: theme, night, text sizes. Times as plain 24-hour text - a time
@@ -1180,7 +1190,7 @@ static esp_err_t send_nav_page(httpd_req_t *req)
     }
     p = buf_append(p, end, "></div>"
                            "<p class=navf><a href=/oppsett>Oppsett</a><a href=/hendelser>Bursdager og hendelser</a>"
-                           "<a href=/bilder>Bilder</a>");
+                           "<a href=/bilder>Bilder</a><a href=/alarmer>Alarmer</a>");
     if (s_guide_url[0]) {
         p = buf_append(p, end, "<a href=\"");
         p = html_escape_append(p, end, s_guide_url);
@@ -1554,6 +1564,8 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         cfg->so_dark = form_field(body, "sodark", val, sizeof(val)) ? 1 : 0;
         cfg->iss_show = form_field(body, "issshow", val, sizeof(val)) ? 1 : 0;
         cfg->iss_rotate = form_field(body, "issrot", val, sizeof(val)) ? 1 : 0;
+        cfg->al_show = form_field(body, "alshow", val, sizeof(val)) ? 1 : 0;
+        cfg->al_rotate = form_field(body, "alrot", val, sizeof(val)) ? 1 : 0;
         if (form_field(body, "picok", val, sizeof(val))) {
             cfg->pic_show = form_field(body, "picshow", val, sizeof(val)) ? 1 : 0;
             cfg->pic_rotate = form_field(body, "picrot", val, sizeof(val)) ? 1 : 0;
@@ -1987,7 +1999,9 @@ static esp_err_t h_config_get(httpd_req_t *req)
     app_config_load(cfg);
     /* The display's own events go with them, read from NVS. */
     own_event_t *ev = heap_caps_malloc(OWN_MAX * sizeof(own_event_t), MALLOC_CAP_SPIRAM);
-    char *json = ev != NULL ? app_config_to_json(cfg, secrets, ev, own_load(ev)) : NULL;
+    alarm_t al[ALARM_MAX];
+    const int n_al = alarm_load(al);
+    char *json = ev != NULL ? app_config_to_json_alarms(cfg, secrets, ev, own_load(ev), al, n_al) : NULL;
     free(ev);
     free(cfg);
     if (json == NULL) {
@@ -2039,10 +2053,17 @@ static esp_err_t h_config_put(httpd_req_t *req)
     app_config_load(cfg);
     char why[96];
     int n_ev = -1;
-    bool ok = app_config_from_json(body, cfg, ev, &n_ev, why, sizeof(why)) && app_config_save(cfg) == ESP_OK;
+    alarm_t al[ALARM_MAX];
+    int n_al = -2;
+    bool ok = app_config_from_json(body, cfg, ev, &n_ev, why, sizeof(why)) &&
+              (n_al = app_config_alarms_from_json(body, al, why, sizeof(why))) != -1 && app_config_save(cfg) == ESP_OK;
     /* An older backup without them keeps the events there are. */
     if (ok && n_ev >= 0 && own_save(ev, n_ev) != ESP_OK) {
         snprintf(why, sizeof(why), "Innstillingene er lagret, men ikke hendelsene.");
+        ok = false;
+    }
+    if (ok && n_al >= 0 && alarm_save(al, n_al) != ESP_OK) {
+        snprintf(why, sizeof(why), "Innstillingene er lagret, men ikke alarmene.");
         ok = false;
     }
     free(body);

@@ -1111,6 +1111,50 @@ taps and the web pages go on meanwhile; the page's pictures are likewise
 read whole before they are sent.
 In backups: `pictures.show`, `pictures.rotate`, `pictures.seconds`.
 
+### Alarms
+
+Up to three alarms, each starting a radio channel on a Sonos speaker, set
+on **`/alarmer`** (**Alarmer** at the foot of the navigation page): for
+each, whether it is on, the time of day (24-hour, typed as on the setup
+page), the days of the week, **Hver uke** or every other week - **med
+denne uken** or **med neste uke**, with their week numbers - the channel
+(any of the built-in radio channels, not only those chosen for the Sonos
+picker), the room (from the rooms the display has found; the page looks
+for them if it knows none yet) and the volume (1-100). Saving writes NVS
+(namespace `alarm`) at once, no restart; each form carries the list's
+generation, so one changed in another browser meanwhile is refused.
+
+Every other week alternates on the weeks counted from 1970, not on the
+ISO week number, so it keeps alternating across New Year (2026 has a week
+53, followed by week 1). A time skipped by summer time rings at the hour
+after; one that comes twice rings once.
+
+The weather task rings them whatever screen is on show, and with the
+screen off for the night: each time round it starts an alarm due since it
+last looked, and it comes round in time for the next one. Starting one
+takes the room out of any group (so it plays alone), sets the volume, then
+plays the channel's own stream - not the update site's pausable copy, so
+an alarm doesn't depend on the Pi - with its logo. A start that fails (no
+speaker found, the network) is tried every 20 s for five minutes. After a
+restart, alarms due in the last three minutes still ring; the time last
+looked is kept over a restart in RTC memory, so none rings twice. The
+alarms ring whether the screen below is shown or not.
+
+The alarm screen (**Andre skjermer → Alarmer**: **Vis alarmene**, **i
+automatisk bytte**; one screen, after the pictures) lists them: the time,
+the days, the channel, the room and the volume, and when each next rings
+(or "Av"). **Test** starts the channel in the room at the volume, as the
+alarm would; the button then reads **Stopp** (for an hour, or till
+pressed), as it does after an alarm has rung. What went wrong, if anything
+("Fant ikke høyttaleren ..."), shows at the top for 15 s.
+
+The scheduling is plain C (`components/alarm_sched.c`), tested on the host;
+the page, the ringing and the screen are `main/alarm.c`. In backups:
+`alarm_screen.show`, `alarm_screen.rotate`, and `alarms` - a list of
+`{on, time: "06:30", days: [1-7, Monday 1], every_weeks: 1|2,
+week_parity, volume, room, radio}`; a backup without `alarms` keeps those
+there are.
+
 ### Downloads kept on the memory card
 
 With a card in the display, some downloads are kept on it so they needn't
@@ -1254,7 +1298,7 @@ fetched again at most once a minute while the page is open. Under the screens,
 **Slå av skjermen** switches the screen off as the screen menu's button does
 (till a touch); while it's off the button reads **Skjermen er av - slå den
 på** and lights it (as does pressing a screen). The setup page is a link
-away, at **`/oppsett`**, and so is the usage guide (**Brukerveiledning**):
+away, at **`/oppsett`**, as are the alarms (**Alarmer**, see [Alarms](#alarms)), and so is the usage guide (**Brukerveiledning**):
 `bruk/` on the update site, next to the manifest of the display's update
 address (`http://192.168.0.119:8070/bruk/` for the default), so a display
 updating through the tunnel links to the guide there. **Vis navigasjonssiden** under **Vedlikehold →

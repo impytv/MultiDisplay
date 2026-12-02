@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "own_events.h"
+#include "alarm_sched.h"
 
 /* Field sizes include room for the trailing NUL. WiFi SSID is 32 bytes,
  * password 64, per the 802.11 / WPA limits. */
@@ -318,6 +319,11 @@ typedef struct {
     uint8_t iss_show;
     uint8_t iss_rotate;
     uint8_t iss_loc;
+    /* The alarm screen (main/alarm.c): shown, and in the rotation. The
+     * alarms themselves are kept apart (components/alarm_sched.h) and ring
+     * whether the screen is shown or not. */
+    uint8_t al_show;
+    uint8_t al_rotate;
     /* The picture screen (main/pictures.c): shown, in the rotation, and the
      * seconds each picture stays (one of APP_CONFIG_PIC_SECS). */
     uint8_t pic_show;
@@ -422,6 +428,15 @@ void app_config_sanitize(app_config_t *cfg);
  * the display's own events e[0..n_events-1] too. NULL if out of memory.
  */
 char *app_config_to_json(const app_config_t *cfg, bool secrets, const own_event_t *events, int n_events);
+
+/* The same, and with n_alarms >= 0 the alarms a[0..n_alarms-1] too. */
+char *app_config_to_json_alarms(const app_config_t *cfg, bool secrets, const own_event_t *events, int n_events,
+                                const alarm_t *alarms, int n_alarms);
+
+/* The alarms of a backup into a[ALARM_MAX]: their count, -2 if it has none
+ * (an older backup: keep those there are), -1 with a Norwegian reason in
+ * err if they aren't whole. */
+int app_config_alarms_from_json(const char *json, alarm_t *a, char *err, size_t err_len);
 
 /**
  * Apply a backup made by app_config_to_json on top of `cfg` (normally the
