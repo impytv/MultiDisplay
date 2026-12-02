@@ -63,7 +63,8 @@ addloc.onclick=()=>{let d=L.map(f=>f.parentNode).find(d=>d.hidden);if(!d)return;
 document.querySelectorAll('.rm').forEach(b=>b.onclick=()=>{let f=b.closest('fieldset');
 if(!confirm('Fjerne '+(N(f,'name').value||'stedet')+'?'))return;
 ['name','lat','lon','shipname','shiplat','shiplon'].forEach(k=>N(f,k).value='');f.querySelectorAll('input[type=checkbox]').forEach(x=>x.checked=false);
-let dp=N(f,'dep');dp.value='';dp.dispatchEvent(new Event('change'));f.parentNode.open=false;f.parentNode.hidden=true;T(f);M();S()});
+let dp=N(f,'dep');dp.value='';dp.dispatchEvent(new Event('change'));let rk=N(f,'roadkm');if(rk)rk.value=rk.dataset.def;
+let rc=N(f,'roadcam');if(rc){rc.value='';rc.dispatchEvent(new Event('change'))}f.parentNode.open=false;f.parentNode.hidden=true;T(f);M();S()});
 /* Place search (Kartverket's place names): for the location, and for
 where its ships are centred. */
 function Q(q,h,pick){let t,c;q.oninput=()=>{clearTimeout(t);if(c)c.abort();let v=q.value.trim();
@@ -75,7 +76,8 @@ b.onclick=()=>{pick(n['skrivemåte'],p.nord.toFixed(4),p['øst'].toFixed(4));h.i
 if(!h.children.length)h.innerHTML='<small>Ingen treff</small>'})
 .catch(e=>{if(e.name!='AbortError')h.innerHTML='<small>Søket trenger internett.</small>'})},300)};
 q.onkeydown=e=>{if(e.key=='Enter')e.preventDefault()}}
-L.forEach(f=>{const set=(k,n,a,o)=>{N(f,k+'name').value=n;N(f,k+'lat').value=a;N(f,k+'lon').value=o;T(f)};
+L.forEach(f=>{const set=(k,n,a,o)=>{N(f,k+'name').value=n;N(f,k+'lat').value=a;N(f,k+'lon').value=o;
+let rc=!k&&N(f,'roadcam');if(rc&&rc.value){rc.value='';rc.dispatchEvent(new Event('change'))}T(f)};
 Q(f.querySelector('.plq'),f.querySelector('.plq+.hits'),(n,a,o)=>set('',n,a,o));
 Q(f.querySelector('.spq'),f.querySelector('.spq+.hits'),(n,a,o)=>set('ship',n,a,o))});
 /* The traffic screen's camera: the nearest to the location, listed by the
@@ -84,7 +86,7 @@ chosen; kept in the hidden roadcam field. */
 L.forEach(f=>{let c=f.querySelector('.rcs'),h=N(f,'roadcam'),img=f.querySelector('.rci'),tk=N(f,'rd'),at='';if(!c)return;
 const pic=()=>{let id=h.value||(c.options[1]&&c.options[1].value);img.hidden=!id||!c.dataset.veg;if(!img.hidden)img.src=c.dataset.veg+'bilde?id='+encodeURIComponent(id)+'&w=224&h=168'};
 const fill=l=>{let o='<option value="">Nærmeste kamera'+(l.length?' ('+E(l[0].navn)+')':'')+'</option>';
-l.forEach(k=>o+='<option value="'+E(k.id)+'">'+E(k.navn+(k.retning?' mot '+k.retning:'')+(k.veg?' – '+k.veg:'')+' – '+String(k.km).replace('.',',')+' km')+'</option>');
+l.forEach(k=>o+='<option value="'+E(k.id)+'">'+E(k.navn+(k.retning?' '+k.retning.charAt(0).toLowerCase()+k.retning.slice(1):'')+(k.veg?' – '+k.veg:'')+' – '+String(k.km).replace('.',',')+' km')+'</option>');
 if(h.value&&!l.some(k=>k.id==h.value))o+='<option value="'+E(h.value)+'">Valgt kamera ('+E(h.value)+')</option>';c.innerHTML=o;c.value=h.value;pic()};
 const load=()=>{let a=N(f,'lat').value.trim().replace(',','.'),o=N(f,'lon').value.trim().replace(',','.');
 if(!tk.checked||!c.dataset.veg||!a||!o||a+o==at)return;at=a+o;

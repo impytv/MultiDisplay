@@ -164,7 +164,8 @@ esp_err_t road_get_image(const char *base, const char *cam_id, int w, int h, uin
         return ESP_ERR_INVALID_SIZE;
     }
     http_buf_t b = { .max = ROAD_IMAGE_MAX };
-    esp_err_t err = http_get_buf(url, yr_client_user_agent(), ROAD_TIMEOUT_MS, false, &b, TAG);
+    esp_err_t err = http_get_buf(url, yr_client_user_agent(), ROAD_TIMEOUT_MS, strncmp(url, "https://", 8) == 0, &b,
+                                 TAG);
     if (err != ESP_OK || b.len == 0) {
         http_buf_free(&b);
         return err != ESP_OK ? err : ESP_FAIL;

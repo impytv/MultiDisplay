@@ -227,10 +227,10 @@ static char *build_screen_settings(char *p, char *end, const app_config_t *cfg, 
         char veg[APP_CONFIG_OTA_URL_MAX + 8];
         app_config_road_url(cfg->ota_url, veg, sizeof(veg));
         p = buf_append(p, end, "<div data-need=rd><label>Radius for trafikkmeldinger (km)</label>"
-                      "<input name=roadkm%d type=number inputmode=numeric min=%d max=%d value=%d>"
+                      "<input name=roadkm%d type=number inputmode=numeric min=%d max=%d value=%d data-def=%d>"
                       "<label>Kamera</label><input name=roadcam%d type=hidden value=\"",
                       i, APP_CONFIG_ROAD_KM_MIN, APP_CONFIG_ROAD_KM_MAX,
-                      filled ? cfg->road_km[i] : APP_CONFIG_ROAD_KM_DEFAULT, i);
+                      filled ? cfg->road_km[i] : APP_CONFIG_ROAD_KM_DEFAULT, APP_CONFIG_ROAD_KM_DEFAULT, i);
         if (filled) {
             p = html_escape_append(p, end, cfg->road_cam[i]);
         }

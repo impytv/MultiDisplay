@@ -69,6 +69,8 @@ WEATHER_S = 10 * 60
 TABLE_S = 24 * 3600
 RETRY_S = 60
 IMAGE_S = 60           # a camera's picture is fetched again after this
+IMAGE_QUICK_S = 4      # for its time in a /veg/sted reply: per connect or read
+IMAGE_SIZES = {(448, 336), (224, 168)}  # the traffic screen's, the setup page's; each kept per camera
 IMAGE_MAX = 4 << 20    # bytes of one picture from Vegvesen
 IMAGE_CACHE = 64       # pictures kept
 CAMERAS_LISTED = 40
@@ -386,7 +388,8 @@ def parse_situations(data):
             lane = text_of(rec, "roadOrCarriagewayOrLaneManagementType")
             r = {"kind": LANES.get(lane) or KIND.get(rtype, "Trafikkmelding"), "closed": lane in CLOSED,
                  "severity": SEVERITY.get(text_of(rec, "severity"), 0), "points": [], "texts": [],
-                 "place": "", "road": "", "valid": validity_of(child(rec, "validity"))}
+                 "place": "", "road": "", "valid": validity_of(child(rec, "validity")),
+                 "suspended": text_of(rec, "validity", "validityStatus") == "suspended"}
             for c in rec.iter():
                 n = local(c.tag)
                 if n == "coordinatesForDisplay" or n == "pointCoordinates":
@@ -411,7 +414,7 @@ def parse_situations(data):
 def message_at(sit, now):
     """What the screen lists for a situation at `now`, with every point it
     has (for the distance); None if nothing of it is in force."""
-    recs = [r for r in sit["records"] if in_force(r["valid"], now)]
+    recs = [r for r in sit["records"] if not r.get("suspended") and in_force(r["valid"], now)]
     points = [p for r in recs for p in r["points"]]
     if not recs or not points:
         return None
@@ -542,24 +545,25 @@ def taken_at(jpeg, headers):
     return None
 
 
-def camera_image(cid):
+def camera_image(cid, timeout=20):
     """(JPEG, taken at) of camera `cid`, fetched at most every IMAGE_S."""
     with _image_lock:
         got = _images.get(cid)
         if got and time.time() - got[0] < IMAGE_S:
             return got[1], got[2]
     req = urllib.request.Request(IMAGE.format(cid), headers={"User-Agent": "Vaertavla-veg/1"})
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         jpeg = r.read(IMAGE_MAX + 1)
         if len(jpeg) > IMAGE_MAX:
             raise ValueError("picture too large")
         taken = taken_at(jpeg, r.headers)
     with _image_lock:
-        if len(_images) >= IMAGE_CACHE:
-            oldest = min(_images, key=lambda k: _images[k][0])
-            del _images[oldest]
-            for k in [k for k in _made if k[0] == oldest]:
-                del _made[k]
+        gone = [cid] if cid in _images else []  # its made pictures are of the old one
+        if not gone and len(_images) >= IMAGE_CACHE:
+            gone = [min(_images, key=lambda k: _images[k][0])]
+            del _images[gone[0]]
+        for k in [k for k in _made if k[0] in gone]:
+            del _made[k]
         _images[cid] = (time.time(), jpeg, taken)
     return jpeg, taken
 
@@ -617,7 +621,8 @@ def messages_now():
     """The messages in force now, worked out again at most every MESSAGES_S."""
     at, msgs = Data.messages
     now = time.time()
-    if now - at > MESSAGES_S:
+    # Not an empty list kept from before the first pull came in.
+    if now - at > MESSAGES_S or (not msgs and Data.situations):
         msgs = [m for m in (message_at(s, now) for s in Data.situations.values()) if m]
         Data.messages = (now, msgs)
     return msgs
@@ -632,10 +637,16 @@ def answer(lat, lon, km, cam_id):
     if cam is not None:
         out["kamera"] = {"id": cam["id"], "navn": cam["navn"], "retning": cam["retning"], "veg": cam["veg"],
                          "km": round(km_between(lat, lon, cam["lat"], cam["lon"]), 1)}
+        # Only a short wait for the camera: the display gives the whole reply
+        # 20 s. Failing that, the time of the picture last fetched.
         try:
-            out["kamera"]["tatt"] = camera_image(cam["id"])[1]
+            out["kamera"]["tatt"] = camera_image(cam["id"], timeout=IMAGE_QUICK_S)[1]
         except Exception as e:  # noqa: BLE001 - the rest is still worth showing
             log(f"camera {cam['id']}: {e!r}")
+            with _image_lock:
+                got = _images.get(cam["id"])
+            if got and got[2]:
+                out["kamera"]["tatt"] = got[2]
         w = weather_near(cam["lat"], cam["lon"], WEATHER_NEAR_KM)
     else:
         w = None
@@ -706,7 +717,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if url.path == "/veg/bilde":
             cid = q.get("id", [""])[0]
             w, h = number(q, "w", 16, 800), number(q, "h", 16, 480)
-            if not ID_RE.fullmatch(cid) or cid not in Data.cameras or w is None or h is None:
+            if not ID_RE.fullmatch(cid) or cid not in Data.cameras or (w, h) not in IMAGE_SIZES:
                 return self.json(400, {"feil": "ukjent kamera eller størrelse"})
             try:
                 body, taken = made_image(cid, int(w), int(h))

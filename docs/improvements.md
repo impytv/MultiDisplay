@@ -1525,3 +1525,26 @@ Review of the nickname change and the service, for security and speed
   skipped when nothing of the alarm's plays, and a delete drops the taps.
 - [x] **202. A backup with a radio channel unknown to the firmware was
   restored** and the alarm never rang; it is now refused with a reason.
+
+## Traffic screen review fixes (1.43.3)
+
+- [x] **203. The veg service kept a resized picture for any size asked.**
+  Only the traffic screen's 448x336 and the setup page's 224x168 are made
+  now; a camera's made pictures go when its picture is fetched again.
+- [x] **204. A slow camera could fail the whole /veg/sted reply.** Its
+  picture's time is waited for 4 s per step, else taken from the cache.
+- [x] **205. A location's chosen camera stayed when the location was
+  removed or another place picked** (and the radius on removal).
+- [x] **206. Suspended DATEX records (validityStatus "suspended") were
+  shown as in force.** None are suspended in today's data.
+- [x] **207. "Gjelleråsen mot Mot Oslo"** on the screen and the setup page.
+- [x] **208. The road-weather line could start "målt"**, or end in "målt "
+  with no site name.
+- [x] **209. The camera picture was fetched without checking the update
+  site's certificate.**
+- [x] **210. One location's failed picture was reported on the next.**
+- [x] **211. A refreshed camera pushed another out of the veg cache.**
+- [x] **212. No memory for a location's traffic left the screen at
+  "Henter trafikk..."**; now logged and shown.
+- [x] **213. Right after the veg service started, an empty message list
+  was kept for 30 s** if asked for before the first pull came in.

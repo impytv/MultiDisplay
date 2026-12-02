@@ -123,7 +123,10 @@ static void draw_under_picture(lv_layer_t *layer, const road_t *r, int lh)
     if (r->has_cam) {
         int n = snprintf(line, sizeof(line), "%s", r->cam_name);
         if (r->cam_dir[0]) {
-            n += snprintf(line + n, sizeof(line) - n, " mot %s", r->cam_dir);
+            /* As Vegvesen gives it, "Mot Oslo": after the name, "mot Oslo". */
+            const char c0 = r->cam_dir[0];
+            n += snprintf(line + n, sizeof(line) - n, " %c%s", c0 >= 'A' && c0 <= 'Z' ? c0 - 'A' + 'a' : c0,
+                          r->cam_dir + 1);
         }
         if (r->cam_road[0] && n < (int)sizeof(line)) {
             snprintf(line + n, sizeof(line) - n, ", %s", r->cam_road);
@@ -187,12 +190,19 @@ static void draw_under_picture(lv_layer_t *layer, const road_t *r, int lh)
     if (n < (int)sizeof(line)) {
         if (r->wx_time > 0) {
             hhmm(a, sizeof(a), r->wx_time);
+        }
+        if (r->wx_name[0] && r->wx_time > 0) {
             snprintf(line + n, sizeof(line) - n, "m\xC3\xA5lt %s kl. %s", r->wx_name, a);
-        } else {
+        } else if (r->wx_name[0]) {
             snprintf(line + n, sizeof(line) - n, "m\xC3\xA5lt %s", r->wx_name);
+        } else if (r->wx_time > 0) {
+            snprintf(line + n, sizeof(line) - n, "m\xC3\xA5lt kl. %s", a);
+        } else if (n >= 2) {
+            line[n - 2] = '\0'; /* the last ", " */
         }
     }
-    if (n > 0 && line[0] >= 'a' && line[0] <= 'z') {
+    /* "Målt ..." too: only its first byte, ASCII, changes. */
+    if (line[0] >= 'a' && line[0] <= 'z') {
         line[0] -= 'a' - 'A';
     }
     draw_text_fit(layer, line, RD_X, y, RD_IMG_W, c_dim);
@@ -333,6 +343,9 @@ lv_obj_t *road_build(lv_obj_t *screen)
     for (int i = 0; i < g_cfg->location_count; i++) {
         if (g_cfg->show[i] & APP_SHOW_ROAD) {
             s_road[i] = heap_caps_calloc(1, sizeof(road_t), MALLOC_CAP_SPIRAM);
+            if (s_road[i] == NULL) {
+                ESP_LOGE(TAG, "No memory for location %d's traffic", i);
+            }
         }
     }
 
@@ -365,6 +378,9 @@ void road_enter(int loc)
 {
     s_loc = loc;
     s_failed = false;
+    if (s_px_loc != loc) {
+        s_px_failed = false; /* another location's picture */
+    }
     lv_label_set_text_fmt(s_title, "Trafikk ved %s", g_cfg->locations[loc].name);
     road_show();
 }
@@ -464,7 +480,12 @@ static bool fetch_picture(const char *base, int loc, const char *cam)
 uint32_t road_poll(int loc, int for_view)
 {
     if (s_road[loc] == NULL) {
-        return RD_RETRY_MS;
+        diag_fail(DIAG_ROAD, ESP_ERR_NO_MEM);
+        if (lock_for_view(for_view)) {
+            lv_label_set_text(g_status_label, "Ikke nok minne til trafikkskjermen.");
+            esp_lv_adapter_unlock();
+        }
+        return RD_FETCH_MS;
     }
     char base[APP_CONFIG_OTA_URL_MAX + 8];
     app_config_road_url(g_cfg->ota_url, base, sizeof(base));
