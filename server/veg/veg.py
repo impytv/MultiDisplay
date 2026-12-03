@@ -64,6 +64,7 @@ USER = os.environ.get("DATEX_USER", "")
 PASSWORD = os.environ.get("DATEX_PASSWORD", "")
 DELTA_S = 2 * 60       # changed traffic messages asked for this often
 FULL_S = 6 * 3600      # all of them fetched afresh this often
+HEALTH_STALE_S = 900   # /veg/helse fails when the messages are older than this
 MESSAGES_S = 30        # the messages in force, worked out at most this often
 WEATHER_S = 10 * 60
 TABLE_S = 24 * 3600
@@ -698,6 +699,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         q = urllib.parse.parse_qs(url.query)
+        if url.path == "/veg/helse":
+            # For Docker's health check: answering, and the messages pulled
+            # lately (a stuck or failing poller shows here).
+            age = int(time.time()) - Data.situations_at if Data.situations_at else None
+            ok = age is not None and age <= HEALTH_STALE_S
+            return self.json(200 if ok else 503, {"ok": ok, "meldinger_alder_s": age,
+                                                  "kameraer": len(Data.cameras)})
         lat, lon = number(q, "lat", 50, 82), number(q, "lon", -10, 40)
         if url.path == "/veg/kameraer":
             if lat is None or lon is None:

@@ -1548,3 +1548,8 @@ Review of the nickname change and the service, for security and speed
   "Henter trafikk..."**; now logged and shown.
 - [x] **213. Right after the veg service started, an empty message list
   was kept for 30 s** if asked for before the first pull came in.
+- [x] **214. The veg container had no memory limit or health check.** Now
+  384 MB (about 100 MB in use, 125 MB at a full pull's peak), and Docker's
+  health check asks /veg/helse, which fails when the traffic messages are
+  more than 15 minutes old. Nothing restarts an unhealthy container by
+  itself; `docker ps` shows it.

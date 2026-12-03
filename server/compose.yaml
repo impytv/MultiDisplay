@@ -142,6 +142,18 @@ services:
       TZ: CET-1CEST,M3.5.0,M10.5.0/3
     networks:
       - veg
+    # About 100 MB in use, 125 MB at a full pull's peak (a 22 MB reply
+    # parsed) with the pictures cached: room to spare, but a leak stops here.
+    mem_limit: 384m
+    memswap_limit: 384m
+    # Healthy while it answers and the traffic messages were pulled within
+    # 15 minutes (/veg/helse); a full pull is due within the first minute.
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/veg/helse', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
     read_only: true
     cap_drop:
       - ALL
