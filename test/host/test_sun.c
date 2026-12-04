@@ -32,6 +32,15 @@ void test_sun(void)
     CHECK_STR(hhmm(s), "15:12");
     CHECK(sun_times(69.68, 18.94, noon(2026, 12, 21), &r, &s) == SUN_DOWN_ALL_DAY);  /* Tromsø: mørketid */
     CHECK(sun_times(69.68, 18.94, noon(2026, 6, 21), &r, &s) == SUN_UP_ALL_DAY);     /* midnattssol */
+    /* Tromsø's polar night 27 November - 14 January (timeanddate.com).
+     * Its midnight sun ends 22 July there, by the sun's centre; by the
+     * upper rim with refraction (SUN_DOWN_DEG), as sun_times and the
+     * screen's "Midnattssol", the sun first dips under on 27 July. */
+    CHECK_INT(sun_days_until_change(69.68, 18.94, noon(2026, 12, 4)), 42); /* the sun back 15 January */
+    CHECK_INT(sun_days_until_change(69.68, 18.94, noon(2027, 1, 14)), 1);
+    CHECK_INT(sun_days_until_change(69.68, 18.94, noon(2027, 1, 15)), 0);
+    CHECK_INT(sun_days_until_change(69.68, 18.94, noon(2027, 7, 1)), 26);
+    CHECK_INT(sun_days_until_change(59.91, 10.75, noon(2026, 12, 4)), 0);
     CHECK(sun_elevation_deg(59.91, 10.75, noon(2026, 6, 21)) > 50);
     CHECK(sun_elevation_deg(59.91, 10.75, noon(2026, 6, 21) + 12 * 3600) < 0);
 

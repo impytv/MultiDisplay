@@ -30,4 +30,5 @@ server/.env
 # Error reports from the displays (server/feil/feil.py), kept on the Pi
 server/feilmeldinger/
 server/delte-bilder/
+server/skjermlogg/
 __pycache__/

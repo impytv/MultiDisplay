@@ -127,8 +127,41 @@ sudo usermod -aG docker $USER        # then log in again
 sudo mkdir -p /srv/multidisplay && sudo chown $USER: /srv/multidisplay
 mkdir -p server/feilmeldinger         # where error reports are kept
 mkdir -p server/delte-bilder          # where shared pictures are kept
+mkdir -m 1777 server/skjermlogg       # the displays' update checks (nginx writes as uid 101)
 cd server && docker compose up -d
 ```
+
+Every container has a Docker health check (`docker ps` shows "healthy"):
+nginx fetches the manifest, the Python services answer HTTP at all
+(`server/healthcheck.py`, mounted into each), the tunnel asks cloudflared's
+`/ready`, and `veg` asks its own `/veg/helse`, which fails when the traffic
+messages are more than 15 minutes old. Docker only marks a container
+unhealthy; `server/heal.sh` restarts this project's unhealthy ones, from
+the crontab of the user running Docker (`crontab -e`):
+
+```
+*/5 * * * * /home/trond/Source/MultiDisplay/server/heal.sh
+```
+
+Restarts are logged to syslog (`journalctl -t multidisplay-heal`).
+
+**The displays:** each update check says which display asks, in its
+User-Agent: "MultiDisplay/1.45.0 (skjerm 1084ca62f132acc6; kjokken;
+krasj)" - the version, an id (random, drawn once and kept in NVS, so
+nothing of the chip's own), the display's network name,
+and "krasj" when it holds a crash dump. nginx logs those checks, one JSON
+line each, to `server/skjermlogg/sjekk.log`, and the sharing's admin page
+(`/deling/admin/`, under **Skjermer som ser etter oppdateringer**) lists
+the displays seen the last 30 days: version (an older one marked), the
+channel, when last seen, at home or through the tunnel and from which
+address, checks the last week, and a kept crash dump or a display not seen
+for three days in red. Firmware before 1.45.0 is listed by its address,
+without a name. A display is compared with the version published on its
+own channel (the manifests, mounted into `deling` at `/site`); as anyone
+can send a User-Agent, a version more than one minor version past the
+newest published isn't listed, and at most 60 displays are. nginx opens
+the log only when it writes, so without a writable `skjermlogg` folder the
+list stays empty and the site works on.
 
 The container mounts `/srv/multidisplay` read-only and starts again by
 itself after a restart. A second container, `radio`, serves radio that
@@ -242,7 +275,10 @@ its `Expires` time, and then with `If-Modified-Since`, so an unchanged
 forecast costs nothing to check. The detail screen has the same large
 24-hour clock as the departure board, top right, and when the forecast was
 fetched at the bottom right. Left of the clock it shows today's sunrise and
-sunset ("Sol 07:15–18:58", or Midnattssol / Mørketid), worked out on the device,
+sunset ("Sol 07:15–18:58"; in the polar night "Sola tilbake om 42 dager",
+in the midnight sun "Midnattssol 20 dager til", by the sun's upper rim with
+refraction, as the times), with today's UV index from 3 up beside it when
+it fits ("Sol 03:55–23:10 · UV 5", MET's clear-sky index), worked out on the device,
 and the night hours are shaded in the charts. When the nowcast sees
 precipitation starting or stopping within the next hour and a half, that
 takes the sun times' place in blue: "Nedbør om 25 min", "Opphold om 10 min"
@@ -452,7 +488,10 @@ range as a bar on a scale shared by the week (the high above it, the low
 below; orange above zero, blue below), the day's precipitation with the
 high end of MET's range when that is more ("0,4–2,1 mm"), and its
 strongest wind with the strongest gust in brackets ("5 (12) m/s"; MET
-forecasts gusts for the first two days or so).
+forecasts gusts for the first two days or so). When some day reaches a UV
+index of 3 (MET's for a clear sky, the day's highest), a row of "UV 6"
+under the precipitation, in the WHO's colours: yellow from 3, orange from
+6, red from 8, violet from 11.
 
 ### Air quality and pollen
 
@@ -472,6 +511,24 @@ Tick **Luft** for a location to get a screen with:
   mugwort) and the next 24 hours as bars. It is a model forecast, so it can
   differ from NAAF's official pollen forecast (whose API needs an agreement
   with NAAF). Out of season it says *Ingen pollen i lufta nå*.
+
+### Aurora
+
+Tick **Nordlys** for a location to get its chances of seeing the northern
+lights over the next two days, from Yr's aurora forecast (as yr.no's
+"Nordlys", fetched hourly for this screen itself, so it doesn't need the
+weather screen). At the top, in green, the next run of hours worth going
+out for - "Gode sjanser i kveld kl. 21–01", "Gode sjanser nå, til kl. 02"
+- or why there is none: "For lyst til nordlys nå", "Aktivitet ventes, men
+det er skyet", "Lite nordlys ventet de neste døgnene"; under it, now: Kp,
+cloud cover and whether it is dark. Below, the next 48 hours: a green bar
+per hour as high as Yr's aurora value, bright for the hours worth it (as
+the weather screen marks them: dark, more than Yr's lowest activity, at
+most half the sky clouded), the dark hours shaded, a strip of cloud cover
+above (from the background to grey) and NOAA's Kp every three hours below
+(green from Kp 5). The headline logic is `aurora_headline` in
+`components/aurora_client.c`, tested on the host; the screen is
+`main/aurora_screen.c`.
 
 ### Tides
 
@@ -504,13 +561,21 @@ around it, from Statens vegvesen's DATEX II data:
   trafikkmeldinger (km)** (1-100, default 15), nearest first: what it is
   (closures in red), the road and where, the text, and how far away. As
   many as there is room for, then "og N til".
+- **Travel times** above the messages, on the two routes Vegvesen measures
+  nearest the location (within the radius and 20 km): the route and its
+  way back together, "Grefsen – Karihaugen", then "→ 8 min ← 19 min
+  (+12)", a delay of 3 minutes and 30 % over free flow orange, red when
+  Vegvesen calls the traffic heavy or congested. Vegvesen measures about
+  200 routes, around Oslo, Bergen, Stavanger, Trondheim and in Vestfold;
+  elsewhere the screen has none.
 
 DATEX needs a user and password from Vegvesen, so the display never asks
 Vegvesen itself: the update site's `veg` service (`server/veg/veg.py`)
 holds the login (`DATEX_USER` and `DATEX_PASSWORD` in `server/.env`),
 fetches the road weather every 10 minutes and the lists of cameras and
 weather stations daily, and answers at `/veg/`:
-`sted?lat=&lon=&km=&kamera=` (what the screen shows), `kameraer?lat=&lon=`
+`sted?lat=&lon=&km=&kamera=` (what the screen shows, with `reisetider`:
+the travel times, fetched every 5 minutes, and the routes daily), `kameraer?lat=&lon=`
 (for the setup page) and `bilde?id=&w=&h=` (a camera's picture made the
 screen's size, fetched from Vegvesen at most once a minute). The traffic
 messages come by DATEX's delta pull: every 2 minutes only the situations

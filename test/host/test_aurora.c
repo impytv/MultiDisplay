@@ -92,4 +92,72 @@ void test_aurora(void)
     CHECK(!aurora_good(&h)); /* more: too cloudy */
     h.cloud = 80;
     CHECK(!aurora_good(&h)); /* overcast */
+
+    /* The aurora screen's words: Friday 4 December 2026, 15:00 local. */
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    struct tm tm = { .tm_year = 126, .tm_mon = 11, .tm_mday = 4, .tm_hour = 15, .tm_isdst = -1 };
+    const time_t now = mktime(&tm);
+    char w[40];
+    aurora_when_words(now + 6 * 3600, now, w, sizeof(w));
+    CHECK_STR(w, "i kveld");
+    aurora_when_words(now + 11 * 3600, now, w, sizeof(w)); /* 02:00 */
+    CHECK_STR(w, "i natt");
+    aurora_when_words(now + 30 * 3600, now, w, sizeof(w)); /* Saturday 21:00 */
+    CHECK_STR(w, "i morgen kveld");
+    aurora_when_words(now + 54 * 3600, now, w, sizeof(w)); /* Sunday 21:00 */
+    CHECK_STR(w, "s\xC3\xB8ndag kveld");
+    aurora_when_words(now + 59 * 3600, now, w, sizeof(w)); /* Monday 02:00 */
+    CHECK_STR(w, "natt til mandag");
+    aurora_when_words(now + 10 * 3600, now - 14 * 3600 - 1800, w, sizeof(w)); /* from Friday 00:30, Saturday 01:00 */
+    CHECK_STR(w, "natt til l\xC3\xB8rdag");
+    aurora_when_words(now - 14 * 3600, now - 14 * 3600 - 1800, w, sizeof(w)); /* from Friday 00:30, 01:00 */
+    CHECK_STR(w, "i natt");
+
+    /* Three nights of hours, 15:00 on: dark from 15:00, good 21-01 tonight. */
+    static aurora_t au;
+    memset(&au, 0, sizeof(au));
+    au.valid = true;
+    for (int i = 0; i < 48; i++) {
+        aurora_hour_t *x = &au.hours[au.count++];
+        x->start = now + i * 3600;
+        x->end = x->start + 3600;
+        x->dark = true;
+        x->cloud = 20;
+        x->kp = 3;
+        x->value = 0.2f;
+        x->active = i >= 6 && i < 10;
+        x->value = x->active ? 0.6f : 0.2f;
+    }
+    char head[96];
+    bool now_good;
+    aurora_headline(&au, now, head, sizeof(head), &now_good);
+    CHECK_STR(head, "Gode sjanser i kveld kl. 21\xE2\x80\x93" "01");
+    CHECK(!now_good);
+    aurora_headline(&au, now + 7 * 3600, head, sizeof(head), &now_good);
+    CHECK_STR(head, "Gode sjanser n\xC3\xA5, til kl. 01");
+    CHECK(now_good);
+    for (int i = 0; i < au.count; i++) {
+        au.hours[i].active = true; /* clear and active for two days: the window cut at 12 hours */
+    }
+    aurora_headline(&au, now, head, sizeof(head), &now_good);
+    CHECK_STR(head, "Gode sjanser n\xC3\xA5, til kl. 03");
+    for (int i = 0; i < au.count; i++) {
+        au.hours[i].active = i >= 6 && i < 10;
+    }
+    for (int i = 6; i < 10; i++) {
+        au.hours[i].cloud = 90;
+    }
+    aurora_headline(&au, now, head, sizeof(head), &now_good);
+    CHECK_STR(head, "Aktivitet ventes, men det er skyet");
+    for (int i = 0; i < au.count; i++) {
+        au.hours[i].active = false;
+    }
+    aurora_headline(&au, now, head, sizeof(head), &now_good);
+    CHECK_STR(head, "Lite nordlys ventet de neste d\xC3\xB8gnene");
+    for (int i = 0; i < au.count; i++) {
+        au.hours[i].dark = false;
+    }
+    aurora_headline(&au, now, head, sizeof(head), &now_good);
+    CHECK_STR(head, "For lyst til nordlys n\xC3\xA5");
 }

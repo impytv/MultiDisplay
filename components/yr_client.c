@@ -167,6 +167,7 @@ static void parse_days(const cJSON *timeseries, yr_forecast_t *out)
         }
         dy->wind_max_ms = fmaxf(dy->wind_max_ms, num_at(inst, "wind_speed", 0.0f));
         dy->gust_max_ms = fmaxf(dy->gust_max_ms, num_at(inst, "wind_speed_of_gust", 0.0f));
+        dy->uv_max = fmaxf(dy->uv_max, num_at(inst, "ultraviolet_index_clear_sky", 0.0f));
 
         const cJSON *h1 = cJSON_GetObjectItemCaseSensitive(data, "next_1_hours");
         const cJSON *h6 = cJSON_GetObjectItemCaseSensitive(data, "next_6_hours");
@@ -207,6 +208,7 @@ static const char *const FORECAST_NUMBERS[] = {
     "air_temperature",      "air_temperature_max",      "air_temperature_min",
     "precipitation_amount", "precipitation_amount_max", "precipitation_amount_min",
     "wind_from_direction",  "wind_speed",               "wind_speed_of_gust",
+    "ultraviolet_index_clear_sky",
 };
 
 static bool keep_number(const char *name, size_t len)

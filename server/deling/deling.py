@@ -493,6 +493,100 @@ def when(t):
     return datetime.datetime.fromtimestamp(t).strftime("%d.%m.%Y %H:%M") if t else "?"
 
 
+CHECKS_LOG = os.environ.get("CHECKS_LOG", "/skjermlogg/sjekk.log")
+CHECKS_READ = 2 << 20      # the end of the log read: years of daily checks
+CHECKS_DAYS = 30           # displays seen within this are listed
+CHECKS_MAX = 60            # displays listed at most
+SITE_DIR = os.environ.get("SITE_DIR", "/site")  # the update site's files, for the versions published
+CHECK_UA = re.compile(r"MultiDisplay/(\d+\.\d+\.\d+)(?: \(skjerm ([0-9a-f]{16}); ([A-Za-z0-9-]{0,32})(; krasj)?\))?")
+
+
+def version_key(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def displays_seen(now=None, path=None):
+    """The displays that checked for updates in the last CHECKS_DAYS days
+    (nginx.conf's "checks" log), newest first: per display (by the id in
+    its User-Agent; an older firmware without one by its address) the
+    version, name, last check, where from, the channel, checks the last
+    week, and whether it holds a crash dump."""
+    now = now or time.time()
+    try:
+        with open(path or CHECKS_LOG, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - CHECKS_READ))
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    seen = {}
+    for line in lines:
+        try:
+            r = json.loads(line)
+            t = datetime.datetime.fromisoformat(r["t"]).timestamp()
+        except (ValueError, KeyError, TypeError):
+            continue
+        m = CHECK_UA.match(r.get("ua", ""))
+        if not m or now - t > CHECKS_DAYS * 86400:
+            continue
+        version, sid, name, crash = m.groups()
+        key = sid or ("adr " + r.get("fra", "?"))
+        d = seen.setdefault(key, {"id": sid or "", "sjekk_uke": 0})
+        if now - t <= 7 * 86400:
+            d["sjekk_uke"] += 1
+        if t >= d.get("sist", 0):
+            d.update(sist=t, versjon=version, navn=name or "", krasj=bool(crash), fra=r.get("fra", ""),
+                     tunnel=r.get("tunnel") == "1", kanal="test" if "test" in r.get("fil", "") else "stabil")
+    return sorted(seen.values(), key=lambda d: -d["sist"])
+
+
+def published(site=None):
+    """{"stabil": version, "test": version} of the site's manifests."""
+    out = {}
+    for kanal, name in (("stabil", "manifest.json"), ("test", "manifest-test.json")):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            with open(os.path.join(site or SITE_DIR, name), encoding="utf-8") as fh:
+                v = json.load(fh).get("version", "")
+            if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v):
+                out[kanal] = v
+    return out
+
+
+def displays_section(now=None, site=None):
+    now = now or time.time()
+    pub = published(site)
+    # Anyone can send a User-Agent: a version well past the newest published
+    # isn't a display (the next minor one may be one being tried out).
+    top = max(pub.values(), key=version_key) if pub else None
+    limit = (version_key(top)[0], version_key(top)[1] + 2, 0) if top else None
+    ds = [d for d in displays_seen(now) if limit is None or version_key(d["versjon"]) < limit]
+    out = ["<h2>Skjermer som ser etter oppdateringer</h2>"]
+    if not ds:
+        out.append(f"<p class=mut>Ingen de siste {CHECKS_DAYS} dagene. En skjerm ser etter ny programvare "
+                   "én gang i døgnet (Sjekk kl. på oppsettsiden), og når noen trykker Se etter oppdatering.</p>")
+        return "".join(out)
+    shown = ", ".join(f"{k} {v}" for k, v in sorted(pub.items())) or "ukjent"
+    out.append(f"<p class=mut>Fra de siste {CHECKS_DAYS} dagene, slik skjermene selv oppgir det. Publisert: "
+               f"{esc(shown)}.{f' Viser de {CHECKS_MAX} sist sett.' if len(ds) > CHECKS_MAX else ''}</p>")
+    for d in ds[:CHECKS_MAX]:
+        notes = []
+        newest = pub.get(d["kanal"])
+        if newest and version_key(d["versjon"]) < version_key(newest):
+            notes.append("<span class=err>eldre versjon</span>")
+        if d["krasj"]:
+            notes.append("<span class=err>har en krasjdump</span>")
+        if now - d["sist"] > 3 * 86400:
+            notes.append("<span class=err>ikke sett på over tre døgn</span>")
+        where = "via tunnelen" if d["tunnel"] else "hjemme"
+        out.append(
+            f"<div class=card><div class=row><strong>{esc(d['navn'] or 'Uten navn')}</strong> {esc(d['versjon'])}"
+            f"{' (testkanalen)' if d['kanal'] == 'test' else ''}"
+            f"<span class=mut>sist {esc(when(d['sist']))} {where} fra {esc(d['fra'])} · "
+            f"{d['sjekk_uke']} sjekk siste uke{' · id <code>' + esc(d['id']) + '</code>' if d['id'] else ''}</span></div>"
+            + (f"<div>{' · '.join(notes)}</div>" if notes else "") + "</div>")
+    return "".join(out)
+
+
 def parse_groups(s):
     """The groups in "familien, hytta" as a sorted list, or None if one
     isn't a group's name."""
@@ -915,6 +1009,8 @@ def main_page(handler, sess):
         )
         out.append(f"<div class=card><strong>{esc(g)}</strong> <span class=mut>({len(pics)})</span>"
                    f"<div class=grid style='margin-top:8px'>{cells}</div></div>")
+
+    out.append(displays_section())
 
     out.append("<h2>Bytt passord</h2><div class=card>"
                f"<form method=post action='/deling/admin/passord'>{hidden}"

@@ -29,6 +29,7 @@ idf_component_register(
         "pictures.c"
         "events.c"
         "alarm.c"
+        "aurora_screen.c"
         "report.c"
         "display_key.c"
         "share.c"

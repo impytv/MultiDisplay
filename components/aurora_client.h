@@ -2,7 +2,9 @@
 #define _AURORA_CLIENT_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include "esp_err.h"
 #include "http_util.h"
@@ -51,5 +53,15 @@ static inline bool aurora_good(const aurora_hour_t *h)
 /* Fetch the forecast for (lat, lon), as http_get_body_cached does: may be
  * HTTP_NOT_MODIFIED with `out` untouched. */
 esp_err_t aurora_client_fetch(double lat, double lon, aurora_t *out, http_cache_t *cache);
+
+/* For the aurora screen: "i kveld", "i natt", "i morgen kveld", "lørdag
+ * kveld", "natt til søndag" - when `t` is, seen from `now`. */
+void aurora_when_words(time_t t, time_t now, char *out, size_t len);
+
+/* The aurora screen's headline from `a` at `now`: the next run of good
+ * hours ("Gode sjanser i kveld kl. 21–01", "Gode sjanser nå, til kl. 02",
+ * *good_now set), or why there is none (too light, cloud, little
+ * activity). */
+void aurora_headline(const aurora_t *a, time_t now, char *out, size_t len, bool *good_now);
 
 #endif

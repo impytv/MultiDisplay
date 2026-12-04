@@ -484,7 +484,7 @@ esp_err_t app_config_load(app_config_t *out)
     ESP_LOGI(TAG, "ISS: %s%s, marking %s", out->iss_show ? "shown" : "not shown",
              out->iss_rotate ? ", in the rotation" : "", out->iss_loc ? out->locations[out->iss_loc - 1].name : "none");
     for (int i = 0; i < out->location_count; i++) {
-        ESP_LOGI(TAG, "  [%d] %s: show%s%s%s%s%s%s%s%s%s%s, radar range %u km, ship range %u km around '%s', "
+        ESP_LOGI(TAG, "  [%d] %s: show%s%s%s%s%s%s%s%s%s%s%s, radar range %u km, ship range %u km around '%s', "
                  "ships from %u m (%u m within %u km), rain range %u km, departures '%s', "
                  "traffic %u km, camera '%s', rotation 0x%03x",
                  i, out->locations[i].name,
@@ -498,6 +498,7 @@ esp_err_t app_config_load(app_config_t *out)
                  (out->show[i] & APP_SHOW_TIDE) ? " tide" : "",
                  (out->show[i] & APP_SHOW_SAT) ? " satellite" : "",
                  (out->show[i] & APP_SHOW_ROAD) ? " traffic" : "",
+                 (out->show[i] & APP_SHOW_AURORA) ? " aurora" : "",
                  out->radar_km[i], out->ship_km[i], app_config_ship_centre(out, i)->name, out->ship_min_len_m[i],
                  out->ship_near_min_len_m[i], out->ship_near_km[i], out->rain_km[i],
                  out->departures[i], out->road_km[i], out->road_cam[i], out->auto_show[i]);

@@ -25,6 +25,7 @@
 #include "ais_client.h"
 #include "app.h"
 #include "alarm.h"
+#include "aurora_screen.h"
 #include "departures.h"
 #include "air.h"
 #include "calendar.h"
@@ -125,7 +126,7 @@ typedef struct {
  * Spotify, Sonos, Europe, ISS, pictures), and the most a location can have
  * (build_stops' order[]). */
 #define STOPS_GLOBAL  10
-#define STOPS_PER_LOC 10
+#define STOPS_PER_LOC 11
 static view_stop_t s_stops[STOPS_GLOBAL + STOPS_PER_LOC * APP_CONFIG_MAX_LOCATIONS];
 static int s_stop_count;
 static bool s_any_radar;      /* some location shows aircraft, ships or rain (they share the radar screen) */
@@ -135,6 +136,7 @@ static bool s_any_week;       /* some location shows the week screen */
 static bool s_any_tide;       /* some location shows the tide screen */
 static bool s_any_sat;        /* some location shows a satellite close-up */
 static bool s_any_road;       /* some location shows the traffic screen */
+static bool s_any_aurora;     /* some location shows the aurora screen */
 
 /* Index into s_stops of the screen on show. Switched by a tap or the
  * automatic rotation (view_enter); the weather task watches it and fetches.
@@ -167,6 +169,7 @@ static lv_obj_t *s_sat_root;      /* the satellite image; only if Europe or a cl
 static lv_obj_t *s_iss_root;      /* the ISS screen; only if shown */
 static lv_obj_t *s_pic_root;      /* the picture screen; likewise */
 static lv_obj_t *s_alarm_root;    /* the alarm screen; likewise */
+static lv_obj_t *s_aurora_root;   /* the aurora screen; only if some location has one */
 static lv_obj_t *s_tap_layer;     /* full-screen tap catcher; also the night-dim overlay */
 static volatile bool s_night_dim; /* inside the night window (see nightly_housekeeping) */
 static volatile bool s_backlight_on = true; /* written in the LVGL task, read by the weather task too */
@@ -364,6 +367,7 @@ static void build_stops(void)
         { APP_SHOW_WEATHER, STOP_WEATHER }, { APP_SHOW_WEEK, STOP_WEEK }, { APP_SHOW_RADAR, STOP_RADAR }, { APP_SHOW_SHIPS, STOP_SHIPS },
         { APP_SHOW_RAIN, STOP_RAIN }, { APP_SHOW_DEPARTURES, STOP_DEPARTURES }, { APP_SHOW_AIR, STOP_AIR },
         { APP_SHOW_TIDE, STOP_TIDE }, { APP_SHOW_SAT, STOP_SAT }, { APP_SHOW_ROAD, STOP_ROAD },
+        { APP_SHOW_AURORA, STOP_AURORA },
     };
     _Static_assert(sizeof(order) / sizeof(order[0]) == STOPS_PER_LOC, "s_stops sized for every screen");
     for (int i = 0; i < g_cfg->location_count; i++) {
@@ -393,6 +397,9 @@ static void build_stops(void)
         if (g_cfg->show[i] & APP_SHOW_ROAD) {
             s_any_road = true;
         }
+        if (g_cfg->show[i] & APP_SHOW_AURORA) {
+            s_any_aurora = true;
+        }
     }
     assert(s_stop_count <= (int)(sizeof(s_stops) / sizeof(s_stops[0])));
     /* Every location shows at least one screen; just in case, never none. */
@@ -407,7 +414,7 @@ static void show_view(stop_kind_t kind)
 {
     lv_obj_t *const roots[] = { s_overview_root, s_detail_root, s_radar_root, s_dep_root, s_air_root, s_week_root,
                                 s_tide_root, s_cal_root, s_month_root, s_clock_root, s_spotify_root, s_sonos_root, s_sat_root,
-                                s_iss_root, s_pic_root, s_road_root, s_alarm_root };
+                                s_iss_root, s_pic_root, s_road_root, s_alarm_root, s_aurora_root };
     lv_obj_t *shown = (kind == STOP_OVERVIEW) ? s_overview_root
                     : (kind == STOP_WEATHER) ? s_detail_root
                     : (kind == STOP_DEPARTURES) ? s_dep_root
@@ -423,6 +430,7 @@ static void show_view(stop_kind_t kind)
                     : (kind == STOP_ISS) ? s_iss_root
                     : (kind == STOP_PICTURES) ? s_pic_root
                     : (kind == STOP_ALARM) ? s_alarm_root
+                    : (kind == STOP_AURORA) ? s_aurora_root
                     : (kind == STOP_SAT_EUROPE || kind == STOP_SAT) ? s_sat_root : s_radar_root;
     for (size_t k = 0; k < sizeof(roots) / sizeof(roots[0]); k++) {
         if (roots[k] == NULL) {
@@ -484,6 +492,9 @@ static void view_enter(int idx)
         break;
     case STOP_ROAD:
         road_enter(stop->loc);
+        break;
+    case STOP_AURORA:
+        aurora_screen_enter(stop->loc);
         break;
     case STOP_CALENDAR:
         calendar_enter();
@@ -578,6 +589,7 @@ static const char *const STOP_TITLES[] = {
     [STOP_SAT] = "Satellitt", [STOP_MONTH] = "M\xC3\xA5ned", [STOP_CLOCK] = "Klokke",
     [STOP_SPOTIFY] = "Spotify", [STOP_SONOS] = "Sonos", [STOP_ISS] = "ISS",
     [STOP_PICTURES] = "Bilder", [STOP_ROAD] = "Trafikk", [STOP_ALARM] = "Alarmer",
+    [STOP_AURORA] = "Nordlys",
 };
 
 static void nav_close(void)
@@ -797,7 +809,7 @@ static bool stop_in_rotation(int i)
         [STOP_WEATHER] = APP_SHOW_WEATHER, [STOP_RADAR] = APP_SHOW_RADAR, [STOP_SHIPS] = APP_SHOW_SHIPS,
         [STOP_RAIN] = APP_SHOW_RAIN, [STOP_DEPARTURES] = APP_SHOW_DEPARTURES, [STOP_AIR] = APP_SHOW_AIR,
         [STOP_WEEK] = APP_SHOW_WEEK, [STOP_TIDE] = APP_SHOW_TIDE, [STOP_SAT] = APP_SHOW_SAT,
-        [STOP_ROAD] = APP_SHOW_ROAD,
+        [STOP_ROAD] = APP_SHOW_ROAD, [STOP_AURORA] = APP_SHOW_AURORA,
     };
     const view_stop_t *st = &s_stops[i];
     if (st->kind == STOP_OVERVIEW) {
@@ -889,6 +901,7 @@ static const char *const STOP_NAMES[] = {
     [STOP_SAT] = "satellitt", [STOP_MONTH] = "maned", [STOP_CLOCK] = "klokke",
     [STOP_SPOTIFY] = "spotify", [STOP_SONOS] = "sonos", [STOP_ISS] = "iss",
     [STOP_PICTURES] = "bilder", [STOP_ROAD] = "trafikk", [STOP_ALARM] = "alarm",
+    [STOP_AURORA] = "nordlys",
 };
 
 static esp_err_t screen_send_list(httpd_req_t *req)
@@ -1105,6 +1118,9 @@ static void build_ui(lv_obj_t *screen)
     }
     if (s_any_road) {
         s_road_root = road_build(screen);
+    }
+    if (s_any_aurora) {
+        s_aurora_root = aurora_screen_build(screen);
     }
     if (g_cfg->cal_show) {
         s_cal_root = calendar_build(screen);
@@ -1540,6 +1556,9 @@ static void yr_weather_task(void *arg)
                 break;
             case STOP_ROAD:
                 wait_ms = road_poll(stop->loc, active_view);
+                break;
+            case STOP_AURORA:
+                wait_ms = aurora_screen_poll(stop->loc, active_view);
                 break;
             case STOP_CALENDAR:
                 wait_ms = calendar_poll(active_view);

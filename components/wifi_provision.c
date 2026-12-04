@@ -163,6 +163,7 @@ static const struct {
     { "td", "at", "Tidevann", APP_SHOW_TIDE, "tidevann" },
     { "sat", "asat", "Satellittbilde", APP_SHOW_SAT, "satellitt" },
     { "rd", "ard", "Trafikk", APP_SHOW_ROAD, "trafikk" },
+    { "nl", "anl", "Nordlys", APP_SHOW_AURORA, "nordlys" },
 };
 
 /* A screen's own settings, right under its checkboxes; shown only while
@@ -1846,6 +1847,8 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         sh |= form_field(body, key, val, sizeof(val)) ? APP_SHOW_SAT : 0;
         snprintf(key, sizeof(key), "rd%d", i);
         sh |= form_field(body, key, val, sizeof(val)) ? APP_SHOW_ROAD : 0;
+        snprintf(key, sizeof(key), "nl%d", i);
+        sh |= form_field(body, key, val, sizeof(val)) ? APP_SHOW_AURORA : 0;
         snprintf(key, sizeof(key), "dep%d", i);
         form_field(body, key, deps[n], APP_CONFIG_DEPARTURES_MAX);
         show[n] = sh ? sh : APP_SHOW_WEATHER;
@@ -1853,6 +1856,7 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
             { "aw%d", APP_SHOW_WEATHER }, { "aa%d", APP_SHOW_RADAR }, { "as%d", APP_SHOW_SHIPS },
             { "ar%d", APP_SHOW_RAIN }, { "ad%d", APP_SHOW_DEPARTURES }, { "al%d", APP_SHOW_AIR }, { "au%d", APP_SHOW_WEEK },
             { "at%d", APP_SHOW_TIDE }, { "asat%d", APP_SHOW_SAT }, { "ard%d", APP_SHOW_ROAD },
+            { "anl%d", APP_SHOW_AURORA },
         };
         for (int r = 0; r < (int)(sizeof(rot) / sizeof(rot[0])); r++) {
             snprintf(key, sizeof(key), rot[r].key, i);

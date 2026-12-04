@@ -31,6 +31,17 @@ services:
       - ./bruk:/usr/share/nginx/html/bruk:ro
       # Where Spotify sends a display's login back to (main/spotify.c).
       - ./spotify:/usr/share/nginx/html/spotify:ro
+      # The displays' update checks (nginx.conf, "checks"), for the sharing
+      # admin page's list of displays. A folder anyone may write in (made
+      # with mode 1777 before the first start): nginx runs as uid 101.
+      - ${MULTIDISPLAY_CHECKS:-./skjermlogg}:/var/log/skjermer
+    healthcheck:
+      # The guide, there from the start (no manifest before the first release).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/bruk/"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     depends_on:
       - radio
       - feil
@@ -59,6 +70,13 @@ services:
     command: python -I -u /app/radio_proxy.py
     volumes:
       - ./radio:/app:ro
+      - ./healthcheck.py:/healthcheck.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-I", "/healthcheck.py", "http://127.0.0.1:8080/radio/"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     environment:
       # How long a paused station is kept, recorded, for Play to go on.
       RADIO_PAUSE_MINUTES: ${RADIO_PAUSE_MINUTES:-60}
@@ -81,7 +99,14 @@ services:
     user: "1000:1000"
     volumes:
       - ./feil:/app:ro
+      - ./healthcheck.py:/healthcheck.py:ro
       - ${MULTIDISPLAY_REPORTS:-./feilmeldinger}:/data
+    healthcheck:
+      test: ["CMD", "python", "-I", "/healthcheck.py", "http://127.0.0.1:8080/feil/"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     environment:
       NTFY_TOPIC: ${NTFY_TOPIC:-}
       NTFY_SERVER: ${NTFY_SERVER:-https://ntfy.sh}
@@ -109,7 +134,17 @@ services:
     user: "1000:1000"
     volumes:
       - ./deling:/app:ro
+      - ./healthcheck.py:/healthcheck.py:ro
+      - ${MULTIDISPLAY_CHECKS:-./skjermlogg}:/skjermlogg:ro
+      # The manifests, for the versions published (the list of displays).
+      - ${MULTIDISPLAY_SITE:-/srv/multidisplay}:/site:ro
       - ${MULTIDISPLAY_SHARED:-./delte-bilder}:/data
+    healthcheck:
+      test: ["CMD", "python", "-I", "/healthcheck.py", "http://127.0.0.1:8080/deling/"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     environment:
       NTFY_TOPIC: ${NTFY_TOPIC:-}
       NTFY_SERVER: ${NTFY_SERVER:-https://ntfy.sh}
@@ -168,7 +203,15 @@ services:
     restart: unless-stopped
     # The tunnel's public hostname is set up at Cloudflare and points to
     # http://update-site:8080 here.
-    command: tunnel --no-autoupdate run
+    # The metrics address for the health check's /ready (connected to
+    # Cloudflare), inside the container only.
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:

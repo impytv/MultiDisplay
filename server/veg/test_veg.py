@@ -5,6 +5,7 @@ Pillow is:
 """
 
 import io
+import math
 import json
 import threading
 import time
@@ -127,6 +128,71 @@ class Answer(unittest.TestCase):
         self.assertEqual(veg.messages_now(), [])
         veg.Data.situations = sits
         self.assertEqual(len(veg.messages_now()), 2)
+
+
+class Travel(unittest.TestCase):
+    def test_utm(self):
+        """Back from points made by the forward projection (Snyder's series)."""
+        def forward(lat, lon):
+            a, f, k0 = 6378137.0, 1 / 298.257223563, 0.9996
+            e2 = f * (2 - f)
+            ep2 = e2 / (1 - e2)
+            p, d = math.radians(lat), math.radians(lon - 15)
+            n = a / math.sqrt(1 - e2 * math.sin(p) ** 2)
+            t, c = math.tan(p) ** 2, ep2 * math.cos(p) ** 2
+            aa = d * math.cos(p)
+            m = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * p
+                     - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * math.sin(2 * p)
+                     + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * math.sin(4 * p)
+                     - (35 * e2 ** 3 / 3072) * math.sin(6 * p))
+            x = k0 * n * (aa + (1 - t + c) * aa ** 3 / 6 + (5 - 18 * t + t ** 2 + 72 * c - 58 * ep2) * aa ** 5 / 120)
+            y = k0 * (m + n * math.tan(p) * (aa ** 2 / 2 + (5 - t + 9 * c + 4 * c ** 2) * aa ** 4 / 24
+                                              + (61 - 58 * t + t ** 2 + 600 * c - 330 * ep2) * aa ** 6 / 720))
+            return x + 500000, y
+        self.assertEqual(veg.utm33_latlon(500000, 0), (0.0, 15.0))
+        for lat, lon in ((59.91, 10.75), (60.39, 5.32), (63.43, 10.39), (58.97, 5.73), (69.65, 18.96)):
+            back = veg.utm33_latlon(*forward(lat, lon))
+            # Within a few metres, also in Bergen, 10° from the zone's meridian.
+            self.assertAlmostEqual(back[0], lat, delta=1e-4)
+            self.assertAlmostEqual(back[1], lon, delta=1e-4)
+
+    def test_parse_and_near(self):
+        routes = (f"<c {NS}><predefinedLocationReference id='1'><predefinedLocationName><values>"
+                  "<value lang='no'>Grefsen - Bjerke</value></values></predefinedLocationName>"
+                  "<posList>261318 6649580 262000 6650000</posList></predefinedLocationReference>"
+                  "<predefinedLocationReference id='2'><predefinedLocationName><values>"
+                  "<value lang='no'>Langt - Unna</value></values></predefinedLocationName>"
+                  "<posList>-30621 6742669 -30603 6742707</posList></predefinedLocationReference></c>").encode()
+        travel = (f"<c {NS}><physicalQuantity><predefinedLocationReference id='1'/><endOfPeriod>{iso(T0)}</endOfPeriod>"
+                  "<travelTime><duration>540.0</duration></travelTime><freeFlowTravelTime><duration>300.0</duration>"
+                  "</freeFlowTravelTime></physicalQuantity><physicalQuantity><predefinedLocationReference id='1'/>"
+                  "<trafficStatusValue>congested</trafficStatusValue></physicalQuantity>"
+                  f"<physicalQuantity><predefinedLocationReference id='2'/><endOfPeriod>{iso(T0)}</endOfPeriod>"
+                  "<travelTime><duration>60.0</duration></travelTime></physicalQuantity></c>").encode()
+        veg.Data.routes, veg.Data.travel = veg.parse_routes(routes), veg.parse_travel(travel)
+        self.assertEqual(set(veg.Data.routes), {"1", "2"})
+        self.assertEqual(veg.Data.travel["1"], {"s": 540.0, "fri": 300.0, "status": "congested", "t": T0})
+        near = veg.travel_near(59.91, 10.73, 15, now=T0 + 60)
+        self.assertEqual(len(near), 1)  # not the one in Bergen
+        self.assertEqual({k: near[0][k] for k in ("navn", "min", "normal_min", "status")},
+                         {"navn": "Grefsen - Bjerke", "min": 9, "normal_min": 5, "status": "congested"})
+        self.assertLess(near[0]["km"], 1)
+        self.assertEqual(veg.travel_near(59.91, 10.73, 15, now=T0 + veg.TRAVEL_OLD_S + 1), [])  # too old
+        # The way back next to it, though a little farther than another route.
+        veg.Data.routes = {"1": {"navn": "A - B", "punkter": [(59.910, 10.73)]},
+                           "2": {"navn": "C - D", "punkter": [(59.911, 10.73)]},
+                           "3": {"navn": "B - A", "punkter": [(59.912, 10.73)]}}
+        veg.Data.travel = {k: {"s": 60.0, "t": T0} for k in "123"}
+        self.assertEqual([r["navn"] for r in veg.travel_near(59.91, 10.73, 15, now=T0)], ["A - B", "B - A", "C - D"])
+        # Whole pairs only, four at most: a lone route first, then a pair; the next pair left out.
+        veg.Data.routes = {"1": {"navn": "L - M", "punkter": [(59.910, 10.73)]},
+                           "2": {"navn": "A - B - C", "punkter": [(59.911, 10.73)]},
+                           "3": {"navn": "C - B - A", "punkter": [(59.911, 10.73)]},
+                           "4": {"navn": "X - Y", "punkter": [(59.912, 10.73)]},
+                           "5": {"navn": "Y - X", "punkter": [(59.912, 10.73)]}}
+        veg.Data.travel = {k: {"s": 60.0, "t": T0} for k in "12345"}
+        self.assertEqual([r["navn"] for r in veg.travel_near(59.91, 10.73, 15, now=T0)],
+                         ["L - M", "A - B - C", "C - B - A"])
 
 
 def jpeg(w=1280, h=720):

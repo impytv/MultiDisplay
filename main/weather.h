@@ -1,6 +1,7 @@
 #ifndef _WEATHER_H_
 #define _WEATHER_H_
 
+#include "aurora_client.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
@@ -33,6 +34,11 @@ uint32_t weather_poll(bool overview, int sel, bool refetch_sel, int for_view);
  * was fetched (0 if the clock wasn't set). Read it with the adapter lock
  * held. */
 const yr_forecast_t *weather_forecast(int loc, time_t *fetched);
+
+/* For the aurora screen: location `loc`'s aurora forecast into *out, if the
+ * weather screen fetched it within the hour (so it isn't fetched twice);
+ * *fetched when. Weather task. */
+bool weather_aurora(int loc, aurora_t *out, time_t *fetched);
 
 /* Refresh `loc`'s forecast and alerts if stale, or with `others` the other
  * locations' (for the week screen: its own first, drawn before the rest).

@@ -984,13 +984,24 @@ static void sun_update(const yr_forecast_t *fc, int loc)
     lv_obj_set_style_text_color(s_sun_label, rain ? lv_palette_main(LV_PALETTE_BLUE) : s_sun_colour, 0);
     if (!rain && now > PLAUSIBLE_EPOCH_S) {
         time_t rise, set;
-        switch (sun_times(lat, lon, now, &rise, &set)) {
+        const sun_day_t kind = sun_times(lat, lon, now, &rise, &set);
+        switch (kind) {
         case SUN_UP_ALL_DAY:
-            snprintf(text, sizeof(text), "Midnattssol");
+        case SUN_DOWN_ALL_DAY: {
+            /* "Sola tilbake om 42 dager", "Midnattssol 26 dager til". */
+            const bool polar = kind == SUN_DOWN_ALL_DAY;
+            const int days = sun_days_until_change(lat, lon, now);
+            if (days == 1) {
+                snprintf(text, sizeof(text), polar ? "Sola tilbake i morgen" : "Sola g\xC3\xA5r ned i natt");
+            } else if (days > 1) {
+                const int n = polar ? days : days - 1;
+                snprintf(text, sizeof(text), polar ? "Sola tilbake om %d dag%s" : "Midnattssol %d dag%s til", n,
+                         n == 1 ? "" : "er");
+            } else {
+                snprintf(text, sizeof(text), polar ? "M\xC3\xB8rketid" : "Midnattssol");
+            }
             break;
-        case SUN_DOWN_ALL_DAY:
-            snprintf(text, sizeof(text), "M\xC3\xB8rketid");
-            break;
+        }
         default: {
             struct tm r, s;
             localtime_r(&rise, &r);
@@ -1007,8 +1018,24 @@ static void sun_update(const yr_forecast_t *fc, int loc)
         }
         }
     }
-    lv_label_set_text(s_sun_label, text);
-    sun_label_fit();
+    /* Today's UV index with the sun times, from moderate up, where it fits. */
+    int uv = 0;
+    for (int d = 0; !rain && d < fc->day_count; d++) {
+        if (now >= fc->days[d].start && now < fc->days[d].start + 25 * 3600 &&
+            (d + 1 >= fc->day_count || now < fc->days[d + 1].start)) {
+            uv = (int)lroundf(fc->days[d].uv_max);
+        }
+    }
+    if (uv >= 3 && text[0] != '\0') {
+        char with_uv[64];
+        snprintf(with_uv, sizeof(with_uv), "%s \xC2\xB7 UV %d", text, uv);
+        lv_label_set_text(s_sun_label, with_uv);
+        sun_label_fit();
+    }
+    if (uv < 3 || text[0] == '\0' || lv_obj_has_flag(s_sun_label, LV_OBJ_FLAG_HIDDEN)) {
+        lv_label_set_text(s_sun_label, text);
+        sun_label_fit();
+    }
 
     /* Night: every 5 minutes along the axis, the runs with the sun down. */
     int band = 0;
@@ -2164,6 +2191,17 @@ static void show_selected(int sel, int for_view)
         s_wx_shown_at[sel].when = s_fc_when[sel]; /* the forecast's age, not the drawing's */
         esp_lv_adapter_unlock();
     }
+}
+
+bool weather_aurora(int loc, aurora_t *out, time_t *fetched)
+{
+    if (loc < 0 || loc >= APP_CONFIG_MAX_LOCATIONS || s_aurora_cache[loc] == NULL || !s_aurora_valid[loc] ||
+        s_aurora_failed[loc] || (xTaskGetTickCount() - s_aurora_tk[loc]) >= pdMS_TO_TICKS(AURORA_REFRESH_INTERVAL_MS)) {
+        return false;
+    }
+    *out = *s_aurora_cache[loc];
+    *fetched = time(NULL) - (time_t)(pdTICKS_TO_MS(xTaskGetTickCount() - s_aurora_tk[loc]) / 1000);
+    return true;
 }
 
 const yr_forecast_t *weather_forecast(int loc, time_t *fetched)

@@ -230,6 +230,98 @@ static void km_text(char *dst, size_t len, float km)
     }
 }
 
+/* Whether route b is route a the other way: its " - "-parted names in
+ * reverse order ("A - B - C" and "C - B - A"). */
+static bool route_reversed(const char *a, const char *b)
+{
+    const char *pa[6], *pb[6];
+    size_t la[6], lb[6];
+    int na = 0, nb = 0;
+    for (const char *s = a; na < 6;) {
+        const char *d = strstr(s, " - ");
+        pa[na] = s;
+        la[na++] = d ? (size_t)(d - s) : strlen(s);
+        if (d == NULL) {
+            break;
+        }
+        s = d + 3;
+    }
+    for (const char *s = b; nb < 6;) {
+        const char *d = strstr(s, " - ");
+        pb[nb] = s;
+        lb[nb++] = d ? (size_t)(d - s) : strlen(s);
+        if (d == NULL) {
+            break;
+        }
+        s = d + 3;
+    }
+    if (na < 2 || na != nb) {
+        return false;
+    }
+    for (int k = 0; k < na; k++) {
+        if (la[k] != lb[na - 1 - k] || strncmp(pa[k], pb[na - 1 - k], la[k]) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Right, at the top: the travel times on the routes nearest, if any, a
+ * route and its way back together; a delay orange, red when Vegvesen
+ * calls it congested. Where the messages start below. */
+static int draw_travel(lv_layer_t *layer, const road_t *r, int lh)
+{
+    int y = RD_TOP;
+    if (r->travel_count == 0) {
+        return y;
+    }
+    const lv_color_t c_txt = text_colour(), c_dim = dim_colour();
+    draw_text_fit(layer, "Reisetid n\xC3\xA5", RD_COL_X, y, RD_COL_W, c_dim);
+    y += lh;
+    for (int i = 0; i < r->travel_count && y + 2 * lh <= RD_BOTTOM; i++) {
+        /* A route and its way back (veg.py lists them together): the name
+         * once, "Grefsen – Karihaugen", then "→ 8 min   ← 19 min (+12)". */
+        const road_travel_t *t = &r->travel[i], *back = NULL;
+        char name[ROAD_NAME_MAX + 16];
+        if (i + 1 < r->travel_count && route_reversed(t->name, r->travel[i + 1].name)) {
+            back = &r->travel[++i];
+        }
+        /* "A - B - C" as "A – B – C". */
+        size_t n = 0;
+        for (const char *p = t->name; *p && n + 4 < sizeof(name);) {
+            if (strncmp(p, " - ", 3) == 0) {
+                n += (size_t)snprintf(name + n, sizeof(name) - n, " \xE2\x80\x93 ");
+                p += 3;
+            } else {
+                name[n++] = *p++;
+            }
+        }
+        name[n] = '\0';
+        draw_text_fit(layer, name, RD_COL_X, y, RD_COL_W, c_txt);
+        y += lh;
+        int x = RD_COL_X;
+        const road_travel_t *ways[2] = { t, back };
+        for (int k = 0; k < 2 && ways[k] != NULL; k++) {
+            const road_travel_t *v = ways[k];
+            const int late = v->min - v->normal_min;
+            const bool delayed = late >= 3 && v->min * 10 >= v->normal_min * 13;
+            char when[48];
+            if ((delayed || v->slow) && late > 0) {
+                snprintf(when, sizeof(when), "%s %d min (+%d)", k == 0 ? "\xE2\x86\x92" : "\xE2\x86\x90", v->min,
+                         late > 0 ? late : 0);
+            } else {
+                snprintf(when, sizeof(when), "%s %d min", k == 0 ? "\xE2\x86\x92" : "\xE2\x86\x90", v->min);
+            }
+            const int tw = draw_text_w(when) + 4;
+            draw_text(layer, when, x, y, tw, LV_TEXT_ALIGN_LEFT,
+                      v->slow ? lv_color_hex(RD_RED) : delayed ? lv_color_hex(RD_ORANGE) : c_dim);
+            x += tw + 24;
+        }
+        y += lh + 4;
+    }
+    return y + 10;
+}
+
 /* Right: the traffic messages, as many as there is room for. */
 static void draw_messages(lv_layer_t *layer, const road_t *r, int lh)
 {
@@ -237,7 +329,7 @@ static void draw_messages(lv_layer_t *layer, const road_t *r, int lh)
     const int x = RD_COL_X + 10, w = RD_COL_W - 10;
     const int km = g_cfg->road_km[s_loc];
     char line[ROAD_PLACE_MAX + 24];
-    int y = RD_TOP;
+    int y = draw_travel(layer, r, lh);
     if (r->total == 0) {
         snprintf(line, sizeof(line), "Ingen trafikkmeldinger innen %d km.", km);
         draw_text_wrap(layer, line, RD_COL_X, y, RD_COL_W, 3, c_dim);

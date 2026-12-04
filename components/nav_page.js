@@ -12,7 +12,7 @@
 // (POST /feil, main/report.c), which adds its /status and /log, signs the
 // report and sends it there.
 const N={oversikt:'Oversikt',kalender:'Kalender',maned:'Måned',klokke:'Klokke',spotify:'Spotify',sonos:'Sonos',europa:'Europa',iss:'ISS',bilder:'Bilder',alarm:'Alarmer',vaer:'Vær',uke:'Uke',fly:'Fly',skip:'Skip',
-nedbor:'Nedbør',avganger:'Avganger',luft:'Luft',tidevann:'Tidevann',satellitt:'Satellitt',trafikk:'Trafikk'};
+nedbor:'Nedbør',avganger:'Avganger',luft:'Luft',tidevann:'Tidevann',satellitt:'Satellitt',trafikk:'Trafikk',nordlys:'Nordlys'};
 const nav=document.getElementById('nav'),st=document.createElement('small');
 let last=null;
 function show(d){last=d;nav.textContent='';st.textContent='';let grp=null,key=null;

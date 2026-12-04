@@ -60,6 +60,7 @@ Er skjermen ikke satt sammen ennå, se <a href="../montering/">monteringsveiledn
 <li><a href="#tidevann">Tidevann</a></li>
 <li><a href="#satellitt">Satellitt</a></li>
 <li><a href="#trafikk">Trafikk</a></li>
+<li><a href="#nordlys">Nordlys</a></li>
 <li><a href="#visning">Tema, natt og skrift</a></li>
 <li><a href="#bytte">Automatisk bytte</a></li>
 <li><a href="#vedlikehold">Vedlikehold</a></li>
@@ -267,7 +268,7 @@ Med <i>Last ned bilder som andre skjermer deler</i> henter skjermen selv bildene
 <section class="card" id="vaer">
 <h3>Vær</h3>
 <p>Værvarselet fra Yr for de neste to døgnene, med en stor klokke. Øverst står værsymbolene. Diagrammet viser temperatur (oransje) og nedbør (blå søyler), og under det står vindstyrke og vindretning.
-Natten er skyggelagt. Ved siden av klokken står soloppgang og solnedgang. Når det begynner eller slutter å regne innen halvannen time, står det i stedet for eksempel «Nedbør om 50 min».</p>
+Natten er skyggelagt. Ved siden av klokken står soloppgang og solnedgang, og UV-indeksen når den er 3 eller mer («UV 5»). I mørketiden står det hvor mange dager det er til sola er tilbake («Sola tilbake om 42 dager»), og under midnattssola hvor mange dager den varer. Når det begynner eller slutter å regne innen halvannen time, står det i stedet for eksempel «Nedbør om 50 min».</p>
 <ul>
 <li><b>Farevarsler</b> fra Meteorologisk institutt vises øverst i gult, oransje eller rødt. En stripe i samme farge over diagrammet viser når varselet gjelder.</li>
 <li><b>Nordlys</b> vises som grønne søyler fra toppen i timer det er verdt å se etter nordlys, altså når det er mørkt, høyst halvparten av himmelen er dekket av skyer, og Yr varsler mer enn lav aktivitet.</li>
@@ -278,7 +279,7 @@ Natten er skyggelagt. Ved siden av klokken står soloppgang og solnedgang. Når 
 
 <section class="card" id="uke">
 <h3>Uke</h3>
-<p>Sju dager fra i dag. Hver dag har symbol midt på dagen, høyeste og laveste temperatur som en søyle (oransje over null, blå under), nedbør og sterkeste vind. Står det «0,4–2,1 mm», er det tallet til høyre så mye det kan bli. Vindkast står i parentes, «5 (12) m/s», for de første par dagene.</p>
+<p>Sju dager fra i dag. Hver dag har symbol midt på dagen, høyeste og laveste temperatur som en søyle (oransje over null, blå under), nedbør og sterkeste vind. Står det «0,4–2,1 mm», er det tallet til høyre så mye det kan bli. Vindkast står i parentes, «5 (12) m/s», for de første par dagene. Om sommeren står UV-indeksen nederst for dager der den er 3 eller mer, i gult, oransje, rødt eller fiolett etter hvor sterk sola er.</p>
 <div class="set"><b>Oppsett</b>Steder → stedet → <i>Uke</i>.</div>
 <figure><img src="skjermer/uke.jpg" alt="Sju dager i Nittedal" loading="lazy"><figcaption>Uken i Nittedal.</figcaption></figure>
 </section>
@@ -355,10 +356,18 @@ Det viser også de neste fire flo- og fjæretidene, og et diagram fra seks timer
 <p>Det samme som Statens vegvesens trafikkside viser rundt stedet. Til venstre er bildet fra et vegkamera, oppdatert hvert minutt.
 Under bildet står hvor kameraet er, hvilken veg det står ved og når bildet ble tatt (oransje hvis det er over en halv time gammelt).
 Under det igjen står været målt ved vegen nærmest kameraet: temperaturen i lufta og i vegbanen, vind og vindkast, føret og sikten der det måles.
-Til høyre står trafikkmeldingene som gjelder nå, de nærmeste først: hva det gjelder (stengte veger i rødt), hvor og hvor langt unna.</p>
+Til høyre står trafikkmeldingene som gjelder nå, de nærmeste først: hva det gjelder (stengte veger i rødt), hvor og hvor langt unna.
+Rundt de store byene står reisetiden på de nærmeste strekningene Statens vegvesen måler øverst, begge veger («→ 8 min ← 19 min (+12)»): oransje når det tar vesentlig lenger tid enn vanlig, rødt når det er kø.</p>
 <div class="set"><b>Oppsett</b>Steder → stedet → <i>Trafikk</i>. <i>Radius for trafikkmeldinger</i> er hvor langt unna meldingene kan være (15 km hvis du ikke endrer den).
 Under <i>Kamera</i> velger du blant de nærmeste kameraene, med et lite bilde av det du har valgt. <i>Nærmeste kamera</i> bruker det som ligger nærmest stedet.</div>
 <figure><img src="skjermer/trafikk.jpg" alt="Vegkamera på Linderud, været ved vegen og trafikkmeldinger rundt Nittedal" loading="lazy"><figcaption>Trafikk ved Nittedal, med kameraet på Linderud.</figcaption></figure>
+</section>
+
+<section class="card" id="nordlys">
+<h3>Nordlys</h3>
+<p>Sjansene for å se nordlys de neste to døgnene, fra Yrs nordlysvarsel. Øverst står i grønt når det er verdt å gå ut, for eksempel «Gode sjanser i kveld kl. 21–01», eller hvorfor det ikke er det: for lyst, for mye skyer eller lite aktivitet. Under står Kp, skydekket og om det er mørkt nå.</p>
+<p>Diagrammet viser hver time de neste 48 timene. De grønne søylene er hvor sterkt nordlys Yr venter. Lysegrønne søyler er timer det er verdt å se etter: mørkt, mer enn lav aktivitet og høyst halvparten av himmelen dekket av skyer. Mørke timer er skyggelagt. Stripen øverst viser skydekket (jo gråere, jo mer skyer), og Kp står nederst for hver tredje time.</p>
+<div class="set"><b>Oppsett</b>Steder → stedet → <i>Nordlys</i>. Nyttigst langt nord; i Sør-Norge trengs en kraftig storm.</div>
 </section>
 
 <h2 id="visning">Tema, natt og skrift</h2>

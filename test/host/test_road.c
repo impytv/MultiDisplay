@@ -35,6 +35,13 @@ void test_road(void)
         CHECK_STR(r.cam_road, "Rv. 4");
         CHECK(fabsf(r.cam_km - 2.1f) < 0.01f);
         CHECK_INT(r.taken, 1796041111);
+        /* Travel times: those without a name left out, four kept. */
+        CHECK_INT(r.travel_count, ROAD_TRAVEL);
+        CHECK_STR(r.travel[0].name, "Grefsen - Karihaugen");
+        CHECK(r.travel[0].min == 8 && r.travel[0].normal_min == 7 && !r.travel[0].slow);
+        CHECK(r.travel[1].min == 19 && r.travel[1].slow);
+        CHECK_STR(r.travel[2].name, "Helsfyr - Karihaugen");
+        CHECK(r.travel[3].normal_min == 5);
         CHECK(r.has_wx);
         CHECK_STR(r.wx_name, "Rv 4 Gjeller\xC3\xA5sen");
         CHECK(fabsf(r.air - 1.1f) < 0.01f && fabsf(r.surface - 0.6f) < 0.01f);

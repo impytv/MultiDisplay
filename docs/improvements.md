@@ -1580,3 +1580,23 @@ Review of the nickname change and the service, for security and speed
   owner sets the public address on the setup page, and the setup screen's
   QR code points to the LAN address too. Done in 1.44.0: the default is
   the public address, https://multidisplay.erlandsen.dev/manifest.json.
+
+## Aurora, travel times, sun and UV, the displays list, health checks (1.45.0)
+
+- [x] **224. An aurora screen** per location: the next good hours or why
+  there are none, now, and 48 hours of aurora value, darkness, cloud and Kp
+  (Yr's aurora forecast, fetched by the screen itself).
+- [x] **225. Travel times on the traffic screen** from Vegvesen's DATEX
+  (the routes nearest, both ways together).
+- [x] **226. Days until the sun is back in the polar night** (and left of
+  the midnight sun) on the weather screen.
+- [x] **227. The UV index** on the weather and week screens, from 3 up.
+- [x] **228. A list of the displays on the update site** from their update
+  checks (version, name, crash dump, last seen) on the sharing admin page.
+- [x] **229. Health checks for every container**, and `server/heal.sh` to
+  restart this project's unhealthy ones from cron (the crontab line is the
+  user's to add).
+- [ ] **230. The aurora screen has no all-sky camera picture.** UiT's
+  camera near Tromsø would fit it, if its pictures may be shown.
+- [ ] **231. No travel-time routes north of Trondheim.** Vegvesen measures
+  none there; the traffic screen simply shows none.

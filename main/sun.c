@@ -94,3 +94,31 @@ sun_day_t sun_times(double lat, double lon, time_t day, time_t *rise, time_t *se
     }
     return SUN_RISES_AND_SETS;
 }
+
+int sun_days_until_change(double lat, double lon, time_t now)
+{
+    time_t rise, set;
+    const sun_day_t today = sun_times(lat, lon, now, &rise, &set);
+    if (today == SUN_RISES_AND_SETS) {
+        return 0;
+    }
+    /* One sun position a day, not sun_times' 73 (doubles are slow here):
+     * the sun's highest, at solar noon, in the polar night; its lowest, at
+     * the solar midnight starting the day, in the midnight sun. Solar noon
+     * by the longitude: the equation of time's quarter hour hardly moves
+     * the sun's height then. */
+    struct tm lt;
+    localtime_r(&now, &lt);
+    struct tm d0 = { .tm_year = lt.tm_year, .tm_mon = lt.tm_mon, .tm_mday = lt.tm_mday, .tm_hour = 12, .tm_isdst = -1 };
+    const time_t noon_local = mktime(&d0);
+    const time_t noon_utc = (noon_local / 86400) * 86400 + 43200 - (time_t)(lon * 240.0);
+    for (int k = 1; k <= 183; k++) {
+        const time_t noon = noon_utc + (time_t)k * 86400;
+        const time_t t = today == SUN_DOWN_ALL_DAY ? noon : noon - 12 * 3600;
+        const bool up = sun_elevation_deg(lat, lon, t) > SUN_DOWN_DEG;
+        if (up != (today == SUN_UP_ALL_DAY)) {
+            return k;
+        }
+    }
+    return -1;
+}

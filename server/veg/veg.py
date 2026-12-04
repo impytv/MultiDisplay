@@ -78,6 +78,10 @@ CAMERAS_LISTED = 40
 MESSAGES_MAX = 12
 KM_MAX = 200
 WEATHER_NEAR_KM = 15   # the weather site nearest the camera, if this near
+TRAVEL_S = 5 * 60      # travel times fetched this often (Vegvesen's are 5-minute periods)
+TRAVEL_NEAR_KM = 20    # routes this near (and within the radius asked for) are listed
+TRAVEL_MAX = 4         # entries, whole pairs only (the display keeps 4)
+TRAVEL_OLD_S = 20 * 60 # a travel time older than this isn't shown
 TEXT_MAX = 400
 PLACE_MAX = 200
 
@@ -451,6 +455,8 @@ def message_at(sit, now):
 
 class Data:
     """What was fetched last; replaced whole, so readers need no lock."""
+    routes = {}         # travel-time route id -> {"navn", "punkter"}
+    travel = {}         # route id -> {"s", "fri", "status", "t"}
     cameras = {}
     sites = {}
     weather = {}
@@ -474,6 +480,123 @@ def refresher(name, every, apply):
                 wait = RETRY_S
             time.sleep(wait)
     threading.Thread(target=run, daemon=True, name=name).start()
+
+
+def utm33_latlon(e, n):
+    """(lat, lon) of an EPSG:32633 point (WGS 84 / UTM zone 33N), by the
+    series of Snyder's "Map projections" (to well under a metre here)."""
+    a, f, k0 = 6378137.0, 1 / 298.257223563, 0.9996
+    e2 = f * (2 - f)
+    ep2 = e2 / (1 - e2)
+    x, y = e - 500000.0, n
+    m = y / k0
+    mu = m / (a * (1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256))
+    e1 = (1 - math.sqrt(1 - e2)) / (1 + math.sqrt(1 - e2))
+    p1 = (mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * math.sin(2 * mu) + (21 * e1 ** 2 / 16 - 55 * e1 ** 4 / 32)
+          * math.sin(4 * mu) + (151 * e1 ** 3 / 96) * math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * math.sin(8 * mu))
+    c1 = ep2 * math.cos(p1) ** 2
+    t1 = math.tan(p1) ** 2
+    n1 = a / math.sqrt(1 - e2 * math.sin(p1) ** 2)
+    r1 = a * (1 - e2) / (1 - e2 * math.sin(p1) ** 2) ** 1.5
+    d = x / (n1 * k0)
+    lat = p1 - (n1 * math.tan(p1) / r1) * (d ** 2 / 2 - (5 + 3 * t1 + 10 * c1 - 4 * c1 ** 2 - 9 * ep2) * d ** 4 / 24
+                                           + (61 + 90 * t1 + 298 * c1 + 45 * t1 ** 2 - 252 * ep2 - 3 * c1 ** 2)
+                                           * d ** 6 / 720)
+    lon = (d - (1 + 2 * t1 + c1) * d ** 3 / 6 + (5 - 2 * c1 + 28 * t1 - 3 * c1 ** 2 + 8 * ep2 + 24 * t1 ** 2)
+           * d ** 5 / 120) / math.cos(p1)
+    return math.degrees(lat), 15.0 + math.degrees(lon)
+
+
+def parse_routes(data):
+    """{route id: {"navn", "punkter"}} of GetPredefinedTravelTimeLocations:
+    each route's name ("Grefsen - Bjerke") and up to 40 points along it."""
+    out = {}
+    for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
+        if local(el.tag) != "predefinedLocationReference" or not el.get("id"):
+            continue
+        name = value_text(child(el, "predefinedLocationName"))
+        pos = first(el, "posList")
+        try:
+            nums = [float(v) for v in (pos.text or "").split()] if pos is not None else []
+        except ValueError:
+            nums = []
+        pts = [utm33_latlon(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+        if name and pts:
+            step = max(1, len(pts) // 40)
+            out[el.get("id")] = {"navn": name, "punkter": pts[::step] + [pts[-1]]}
+        el.clear()
+    return out
+
+
+def parse_travel(data):
+    """{route id: {"s": travel time, "fri": free-flow time (s), "status",
+    "t": end of the period measured}} of GetTravelTimeData."""
+    out = {}
+    for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
+        if local(el.tag) != "physicalQuantity":
+            continue
+        ref = first(el, "predefinedLocationReference")
+        rid = ref.get("id") if ref is not None else None
+        if rid:
+            r = out.setdefault(rid, {})
+            tt, ff = first(el, "travelTime"), first(el, "freeFlowTravelTime")
+            try:
+                if tt is not None:
+                    r["s"] = float(text_of(tt, "duration"))
+                if ff is not None:
+                    r["fri"] = float(text_of(ff, "duration"))
+            except ValueError:
+                pass
+            status = first(el, "trafficStatusValue")
+            if status is not None and status.text:
+                r["status"] = status.text.strip()
+            end = first(el, "endOfPeriod")
+            if end is not None:
+                r["t"] = when(end.text or "")
+        el.clear()
+    return {k: v for k, v in out.items() if "s" in v}
+
+
+def set_routes(data):
+    Data.routes = parse_routes(data)
+    return len(Data.routes)
+
+
+def set_travel(data):
+    Data.travel = parse_travel(data)
+    return len(Data.travel)
+
+
+def travel_near(lat, lon, km, now=None):
+    """The travel times of the routes nearest (lat, lon), within km and
+    TRAVEL_NEAR_KM, nearest first (a route's two ways together): name,
+    minutes now and at free flow, Vegvesen's status, and km."""
+    now = now or time.time()
+    near = []
+    for rid, r in Data.routes.items():
+        t = Data.travel.get(rid)
+        if not t or not t.get("t") or now - t["t"] > TRAVEL_OLD_S:
+            continue
+        d = min(km_between(lat, lon, p[0], p[1]) for p in r["punkter"])
+        if d <= min(km, TRAVEL_NEAR_KM):
+            parts = r["navn"].split(" - ")
+            pair = " - ".join(min(parts, parts[::-1]))  # the same for a route and its way back
+            near.append((round(d, 1), pair, r["navn"], t))
+    # A route's two ways side by side, at the nearer one's distance.
+    pair_km = {}
+    for d, pair, _, _ in near:
+        pair_km[pair] = min(d, pair_km.get(pair, d))
+    near.sort(key=lambda x: (pair_km[x[1]], x[1], x[2]))
+    out, taken = [], []
+    for d, pair, n, t in near:
+        if pair not in taken:
+            group = [x for x in near if x[1] == pair]
+            if len(out) + len(group) > TRAVEL_MAX:
+                break  # not half a pair
+            taken.append(pair)
+            out += [{"navn": gn, "min": round(gt["s"] / 60), "normal_min": round(gt.get("fri", gt["s"]) / 60),
+                     "status": gt.get("status", ""), "km": gd} for gd, _, gn, gt in group]
+    return out
 
 
 def set_cameras(data):
@@ -669,6 +792,9 @@ def answer(lat, lon, km, cam_id):
     out["antall"] = len(msgs)
     out["meldinger"] = msgs[:MESSAGES_MAX]
     out["meldinger_tid"] = Data.situations_at
+    travel = travel_near(lat, lon, km)
+    if travel:
+        out["reisetider"] = travel
     return out
 
 
@@ -755,6 +881,8 @@ if __name__ == "__main__":
         refresher("GetCCTVSiteTable", TABLE_S, set_cameras)
         refresher("GetMeasurementWeatherSiteTable", TABLE_S, set_sites)
         refresher("GetMeasuredWeatherData", WEATHER_S, set_weather)
+        refresher("GetPredefinedTravelTimeLocations", TABLE_S, set_routes)
+        refresher("GetTravelTimeData", TRAVEL_S, set_travel)
         threading.Thread(target=situation_poller, daemon=True, name="GetSituation").start()
     log(f"port {PORT}")
     Server(("", PORT), Handler).serve_forever()

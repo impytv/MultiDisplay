@@ -24,3 +24,9 @@ typedef enum { SUN_RISES_AND_SETS, SUN_UP_ALL_DAY, SUN_DOWN_ALL_DAY } sun_day_t;
  * may be 0 if it only does one of them that day), or that it stays up or
  * down all day (midnight sun, polar night). */
 sun_day_t sun_times(double lat, double lon, time_t day, time_t *rise, time_t *set);
+
+/* In the polar night or the midnight sun (sun_times of `now`'s day is
+ * SUN_DOWN_ALL_DAY or SUN_UP_ALL_DAY): the days till the first local day
+ * that isn't, 1 = tomorrow ("Sola er tilbake om 42 dager"); 0 if today's
+ * sun rises and sets, -1 if not within half a year. */
+int sun_days_until_change(double lat, double lon, time_t now);

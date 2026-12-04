@@ -1,8 +1,10 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "aurora_client.h"
+#include "nb_text.h"
 #include "yr_client.h"
 
 #include "cJSON.h"
@@ -89,4 +91,84 @@ esp_err_t aurora_client_fetch(double lat, double lon, aurora_t *out, http_cache_
         memset(cache, 0, sizeof(*cache));
     }
     return ok ? ESP_OK : ESP_FAIL;
+}
+
+/* "i kveld", "i natt", "i morgen", "i morgen kveld", "lørdag kveld", "natt
+ * til søndag" - when `t` is, from `now`. */
+void aurora_when_words(time_t t, time_t now, char *out, size_t len)
+{
+    struct tm lt;
+    localtime_r(&t, &lt);
+    const int64_t diff = nb_day_number(t) - nb_day_number(now);
+    const int h = lt.tm_hour;
+    if (diff == 0) {
+        snprintf(out, len, "%s", h >= 18 ? "i kveld" : h < 6 ? "i natt" : "i dag");
+    } else if (diff == 1 && h < 6) {
+        /* "I natt" from the evening before; from the small hours it is the
+         * next night. */
+        struct tm n;
+        localtime_r(&now, &n);
+        if (n.tm_hour >= 12) {
+            snprintf(out, len, "i natt");
+        } else {
+            snprintf(out, len, "natt til %s", NB_WEEKDAY[lt.tm_wday]);
+        }
+    } else if (diff == 1) {
+        snprintf(out, len, "%s", h >= 18 ? "i morgen kveld" : "i morgen");
+    } else if (h < 6) {
+        snprintf(out, len, "natt til %s", NB_WEEKDAY[lt.tm_wday]);
+    } else {
+        snprintf(out, len, "%s%s", NB_WEEKDAY[lt.tm_wday], h >= 18 ? " kveld" : "");
+    }
+}
+
+/* The headline: the next good window, or why there is none. */
+void aurora_headline(const aurora_t *a, time_t now, char *out, size_t len, bool *good_now)
+{
+    *good_now = false;
+    int first = -1, last = -1;
+    for (int i = 0; i < a->count; i++) {
+        if (a->hours[i].end <= now) {
+            continue;
+        }
+        if (aurora_good(&a->hours[i]) && (first < 0 || i - first < 12)) {
+            if (first < 0) {
+                first = i;
+            }
+            last = i; /* at most 12 hours: a clear polar night may run for days */
+        } else if (first >= 0) {
+            break;
+        }
+    }
+    if (first >= 0) {
+        struct tm s, e;
+        const time_t ts = (time_t)a->hours[first].start, te = (time_t)a->hours[last].end;
+        localtime_r(&ts, &s);
+        localtime_r(&te, &e);
+        if (ts <= now) {
+            *good_now = true;
+            snprintf(out, len, "Gode sjanser n\xC3\xA5, til kl. %02d", e.tm_hour);
+        } else {
+            char when[32];
+            aurora_when_words(ts, now, when, sizeof(when));
+            snprintf(out, len, "Gode sjanser %s kl. %02d\xE2\x80\x93%02d", when, s.tm_hour, e.tm_hour);
+        }
+        return;
+    }
+    /* None: what stands in the way, most often, in the dark hours ahead. */
+    int dark = 0, active_dark = 0;
+    for (int i = 0; i < a->count; i++) {
+        const aurora_hour_t *h = &a->hours[i];
+        if (h->end > now && h->dark) {
+            dark++;
+            active_dark += h->active;
+        }
+    }
+    if (dark == 0) {
+        snprintf(out, len, "For lyst til nordlys n\xC3\xA5");
+    } else if (active_dark > 0) {
+        snprintf(out, len, "Aktivitet ventes, men det er skyet");
+    } else {
+        snprintf(out, len, "Lite nordlys ventet de neste d\xC3\xB8gnene");
+    }
 }

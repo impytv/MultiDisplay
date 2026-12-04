@@ -23,6 +23,14 @@
 #define ROAD_TEXT_MAX   416
 #define ROAD_COND_MAX   32
 #define ROAD_MSGS       8   /* messages kept; more than the screen has room for */
+#define ROAD_TRAVEL     4   /* travel-time routes kept: two, both ways */
+
+/* A route Vegvesen measures the travel time on ("Grefsen - Karihaugen"). */
+typedef struct {
+    char name[ROAD_NAME_MAX];
+    int min, normal_min;        /* the travel time now, and at free flow */
+    bool slow;                  /* Vegvesen calls it heavy, congested or impossible */
+} road_travel_t;
 
 typedef struct {
     char kind[ROAD_KIND_MAX];   /* "Stengt veg", "Vegarbeid" */
@@ -56,6 +64,10 @@ typedef struct {
     int total;
     int count;
     road_msg_t msgs[ROAD_MSGS];
+    /* Travel times on the routes nearest, nearest first (veg.py's
+     * "reisetider"; only near the bigger towns). */
+    int travel_count;
+    road_travel_t travel[ROAD_TRAVEL];
 } road_t;
 
 /* Parse the service's /veg/sted reply into *out. False if it isn't one. */

@@ -25,8 +25,11 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_http_server.h"
+#include "esp_core_dump.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_random.h"
+#include "nvs.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -131,12 +134,42 @@ static void show_status(const char *text)
  * The manifest
  * ------------------------------------------------------------------------ */
 
+/* The update check's User-Agent, for the site's list of displays (the
+ * sharing admin page): "MultiDisplay/1.45.0 (skjerm 1a2b3c4d5e6f7a8b;
+ * kjokken; krasj)" - the version, a random id the display draws once and
+ * keeps in NVS (nothing of the chip's own, such as its MAC), the display's
+ * network name, and whether a crash dump is kept. */
+static void check_agent(char *out, size_t len)
+{
+    static char id[17];
+    if (id[0] == '\0') {
+        uint8_t raw[8];
+        size_t n = sizeof(raw);
+        nvs_handle_t h;
+        if (nvs_open("updater", NVS_READWRITE, &h) == ESP_OK) {
+            if (nvs_get_blob(h, "id", raw, &n) != ESP_OK || n != sizeof(raw)) {
+                esp_fill_random(raw, sizeof(raw));
+                if (nvs_set_blob(h, "id", raw, sizeof(raw)) == ESP_OK) {
+                    nvs_commit(h);
+                }
+            }
+            nvs_close(h);
+            for (int i = 0; i < 8; i++) {
+                snprintf(id + 2 * i, 3, "%02x", raw[i]);
+            }
+        }
+    }
+    const bool dump = esp_core_dump_image_check() == ESP_OK;
+    snprintf(out, len, "MultiDisplay/%s (skjerm %s; %s%s)", esp_app_get_description()->version,
+             id[0] ? id : "0000000000000000", g_cfg->device_name, dump ? "; krasj" : "");
+}
+
 /* Fetch and check the manifest into *o: NULL, or why not. */
 static const char *fetch_manifest(offer_t *o)
 {
     const esp_app_desc_t *me = esp_app_get_description();
-    char ua[64];
-    snprintf(ua, sizeof(ua), "MultiDisplay/%s", me->version);
+    char ua[128];
+    check_agent(ua, sizeof(ua));
     char *body = NULL;
     if (http_get_body(g_cfg->ota_url, ua, UPD_TIMEOUT_MS, UPD_MANIFEST_MAX, &body, TAG) != ESP_OK) {
         return "fikk ikke hentet manifestet";

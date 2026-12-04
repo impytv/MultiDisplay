@@ -62,6 +62,24 @@ bool road_parse(const char *json, road_t *out)
         out->cam_km = (float)get_num(cam, "km", 0);
         out->taken = (int64_t)get_num(cam, "tatt", 0);
     }
+    const cJSON *tr;
+    cJSON_ArrayForEach(tr, cJSON_GetObjectItemCaseSensitive(root, "reisetider"))
+    {
+        road_travel_t *t = &out->travel[out->travel_count];
+        if (out->travel_count == ROAD_TRAVEL || !cJSON_IsObject(tr)) {
+            break;
+        }
+        get_str(tr, "navn", t->name, sizeof(t->name));
+        t->min = (int)get_num(tr, "min", -1);
+        t->normal_min = (int)get_num(tr, "normal_min", t->min);
+        char status[24] = "";
+        get_str(tr, "status", status, sizeof(status));
+        t->slow = strcmp(status, "heavy") == 0 || strcmp(status, "congested") == 0 ||
+                  strcmp(status, "impossible") == 0;
+        if (t->name[0] && t->min >= 0 && t->min < 1000) {
+            out->travel_count++;
+        }
+    }
     const cJSON *wx = cJSON_GetObjectItemCaseSensitive(root, "vaer");
     if (cJSON_IsObject(wx)) {
         out->has_wx = true;

@@ -46,10 +46,14 @@ static int card_w(void)
 
 /* Where things go in a card, from the body font's line height. */
 typedef struct {
-    int day, date, icon, bar_top, bar_bot, precip, wind, bottom;
+    int day, date, icon, bar_top, bar_bot, precip, uv, wind, bottom;
 } week_rows_t;
 
-static week_rows_t rows(void)
+/* The UV index shown from this (the WHO's "moderate"), on a row of its own
+ * when some day of the week reaches it. */
+#define WEEK_UV_MIN 3
+
+static week_rows_t rows(bool uv)
 {
     const int lh = lv_font_get_line_height(g_font_body);
     week_rows_t r;
@@ -58,7 +62,8 @@ static week_rows_t rows(void)
     r.icon = r.date + lh + 4;
     r.bottom = BOARD_LCD_V_RES - lh - 10; /* above the "updated" line at the bottom right */
     r.wind = r.bottom - lh - 6;
-    r.precip = r.wind - lh - 2;
+    r.uv = r.wind - lh - 2;
+    r.precip = (uv ? r.uv : r.wind) - lh - 2;
     r.bar_top = r.icon + WEEK_ICON + lh + 8; /* room for the high above the bar */
     r.bar_bot = r.precip - lh - 10;         /* and the low below it */
     return r;
@@ -108,7 +113,11 @@ static void week_draw_cb(lv_event_t *e)
     const int lh = lv_font_get_line_height(g_font_body);
     const int n = left < WEEK_DAYS ? left : WEEK_DAYS;
     const int w = card_w();
-    const week_rows_t r = rows();
+    bool uv = false;
+    for (int d = 0; d < n; d++) {
+        uv |= nb_round(fc->days[d0 + d].uv_max) >= WEEK_UV_MIN;
+    }
+    const week_rows_t r = rows(uv);
     const lv_color_t c_txt = theme_color(0xDDE6EE, 0x1B2631);
     const lv_color_t c_dim = theme_color(0x8AA0B4, 0x5D6D7E);
     const lv_color_t c_card = theme_color(0x1E2A36, 0xECEFF2);
@@ -195,6 +204,18 @@ static void week_draw_cb(lv_event_t *e)
             snprintf(buf, sizeof(buf), "%d m/s", wind);
         }
         draw_text(layer, buf, x, r.wind, w, LV_TEXT_ALIGN_CENTER, c_dim);
+        /* "UV 6", in the WHO's colours: moderate yellow, high orange, very
+         * high red, extreme violet. MET's index is for a clear sky. */
+        const int u = nb_round(dy->uv_max);
+        if (u >= WEEK_UV_MIN) {
+            snprintf(buf, sizeof(buf), "UV %d", u);
+            const lv_color_t c = u >= 11  ? lv_palette_main(LV_PALETTE_PURPLE)
+                                 : u >= 8 ? lv_palette_main(LV_PALETTE_RED)
+                                 : u >= 6 ? lv_palette_main(LV_PALETTE_ORANGE)
+                                 : dark() ? lv_palette_main(LV_PALETTE_YELLOW)
+                                          : lv_palette_darken(LV_PALETTE_YELLOW, 3);
+            draw_text(layer, buf, x, r.uv, w, LV_TEXT_ALIGN_CENTER, c);
+        }
     }
 }
 
@@ -214,7 +235,7 @@ static void week_show(void)
             char path[64];
             snprintf(path, sizeof(path), "F:%s.png", fc->days[d0 + d].symbol_code);
             lv_image_set_src(s_icon[d], path);
-            lv_obj_set_pos(s_icon[d], WEEK_X + d * (w + WEEK_GAP) + (w - WEEK_ICON) / 2, rows().icon);
+            lv_obj_set_pos(s_icon[d], WEEK_X + d * (w + WEEK_GAP) + (w - WEEK_ICON) / 2, rows(false).icon);
             lv_obj_clear_flag(s_icon[d], LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(s_icon[d], LV_OBJ_FLAG_HIDDEN);

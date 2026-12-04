@@ -58,6 +58,8 @@ void test_yr(void)
         CHECK(fabsf(fc.days[1].precip_max_mm - 0.7f) < 0.05f && fc.days[1].precip_mm < 0.05f);
         CHECK(fabsf(fc.days[1].gust_max_ms - 7.0f) < 0.05f);
         CHECK(fc.days[3].gust_max_ms == 0.0f);
+        /* The clear-sky UV index, highest of the day (low in late September). */
+        CHECK(fabsf(fc.days[0].uv_max - 1.7f) < 0.05f && fabsf(fc.days[1].uv_max - 1.6f) < 0.05f);
         CHECK(fabsf(fc.days[8].temp_max_c - 12.5f) < 0.05f);
         CHECK_STR(fc.days[0].symbol_code, "partlycloudy_day");
         CHECK_STR(fc.days[1].symbol_code, "cloudy");

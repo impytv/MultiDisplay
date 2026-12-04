@@ -30,9 +30,10 @@
 #define APP_SHOW_TIDE    0x80 /* tides and water level */
 #define APP_SHOW_SAT     0x100 /* the satellite image around it */
 #define APP_SHOW_ROAD    0x200 /* road camera, road weather and traffic messages */
+#define APP_SHOW_AURORA  0x400 /* the chances of northern lights */
 #define APP_SHOW_ALL     (APP_SHOW_WEATHER | APP_SHOW_RADAR | APP_SHOW_SHIPS | APP_SHOW_RAIN | \
                           APP_SHOW_DEPARTURES | APP_SHOW_AIR | APP_SHOW_WEEK | APP_SHOW_TIDE | APP_SHOW_SAT | \
-                          APP_SHOW_ROAD)
+                          APP_SHOW_ROAD | APP_SHOW_AURORA)
 
 /* The calendar screen (one for the display, not per location): up to this
  * many iCal addresses, merged. Secret, like a password: whoever has one can
