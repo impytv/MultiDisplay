@@ -76,8 +76,10 @@ bool road_parse(const char *json, road_t *out);
 /* `base` below is the service's address, app_config_road_url's. */
 
 /* Fetch what the screen shows for (lat, lon): messages within `km`, camera
- * `cam_id` ("" = the nearest). */
-esp_err_t road_fetch(const char *base, double lat, double lon, int km, const char *cam_id, road_t *out);
+ * `cam_id` ("" = the nearest), the travel times of `routes` (ids by
+ * commas, "" = the nearest routes). */
+esp_err_t road_fetch(const char *base, double lat, double lon, int km, const char *cam_id, const char *routes,
+                     road_t *out);
 
 /* Camera `cam_id`'s picture as a baseline JPEG of exactly w x h, in PSRAM,
  * for the caller to free(). */

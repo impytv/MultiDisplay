@@ -194,6 +194,31 @@ class Travel(unittest.TestCase):
         self.assertEqual([r["navn"] for r in veg.travel_near(59.91, 10.73, 15, now=T0)],
                          ["L - M", "A - B - C", "C - B - A"])
 
+    def test_chosen(self):
+        veg.Data.routes = {"1": {"navn": "L - M", "punkter": [(59.910, 10.73)]},
+                           "2": {"navn": "A - B", "punkter": [(59.95, 10.73)]},
+                           "3": {"navn": "B - A", "punkter": [(59.95, 10.73)]},
+                           "4": {"navn": "Langt - Unna", "punkter": [(60.39, 5.32)]},
+                           "5": {"navn": "X - Y", "punkter": [(59.912, 10.73)]}}
+        veg.Data.travel = {k: {"s": 120.0, "t": T0} for k in "1234"}  # none for 5
+        # The list to choose from: near, timed ones only, a pair together, with ids.
+        self.assertEqual([(r["id"], r["navn"]) for r in veg.routes_near(59.91, 10.73)],
+                         [("1", "L - M"), ("2", "A - B"), ("3", "B - A")])
+        # Chosen: as far away as they are, in the order given but a pair
+        # together; unknown, stale or doubled ids left out; four at most.
+        got = veg.travel_chosen(59.91, 10.73, ["3", "4", "1", "2", "9", "5", "3"], now=T0)
+        self.assertEqual([r["navn"] for r in got], ["B - A", "A - B", "Langt - Unna", "L - M"])
+        self.assertEqual(got[0]["min"], 2)
+        self.assertGreater(got[2]["km"], 100)
+        self.assertEqual(veg.travel_chosen(59.91, 10.73, ["1"], now=T0 + veg.TRAVEL_OLD_S + 1), [])
+        # answer(): the chosen instead of the nearest.
+        veg.Data.cameras = {}
+        self.assertEqual([r["navn"] for r in veg.answer(59.91, 10.73, 15, "", ["4"])["reisetider"]], ["Langt - Unna"])
+        # None of the chosen timed: the nearest instead of none.
+        self.assertEqual([r["navn"] for r in veg.answer(59.91, 10.73, 15, "", ["9"])["reisetider"]][:1], ["L - M"])
+        # The list cut between whole pairs: not "A - B" without "B - A".
+        self.assertEqual([r["navn"] for r in veg.routes_near(59.91, 10.73, n=2)], ["L - M"])
+
 
 def jpeg(w=1280, h=720):
     out = io.BytesIO()

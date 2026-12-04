@@ -83,6 +83,7 @@ void test_config(void)
     a.show[0] = APP_SHOW_WEATHER | APP_SHOW_TIDE | APP_SHOW_ROAD;
     a.road_km[0] = 25;
     snprintf(a.road_cam[0], sizeof(a.road_cam[0]), "3000047_2");
+    snprintf(a.road_routes[0], sizeof(a.road_routes[0]), "100141,100142");
     a.cal_show = 1;
     a.ov_show = 0;
     a.cal_rotate = 1;
@@ -184,6 +185,8 @@ void test_config(void)
     CHECK_STR(c.road_cam[0], "3000047_2");
     CHECK_INT(c.road_km[1], APP_CONFIG_ROAD_KM_DEFAULT); /* not set: the default */
     CHECK_STR(c.road_cam[1], "");
+    CHECK_STR(c.road_routes[0], "100141,100142");
+    CHECK_STR(c.road_routes[1], "");
     CHECK(c.cal_show && c.cal_rotate && c.cal_url[0][0] == '\0'); /* the calendar addresses aren't in it */
     CHECK_INT(c.ov_show, 0);
     CHECK_INT(c.theme, APP_THEME_DARK);
@@ -351,6 +354,11 @@ void test_config(void)
     CHECK_STR(guide, "https://oppdatering.example.no/veg/");
     CHECK(app_config_road_cam_valid("") && app_config_road_cam_valid("0329003_1"));
     CHECK(!app_config_road_cam_valid("a&b") && !app_config_road_cam_valid("a\"b"));
+    CHECK(app_config_road_routes_valid("") && app_config_road_routes_valid("100141"));
+    CHECK(app_config_road_routes_valid("1,2,3,4") && !app_config_road_routes_valid("1,2,3,4,5"));
+    CHECK(!app_config_road_routes_valid("1,") && !app_config_road_routes_valid(",1") &&
+          !app_config_road_routes_valid("1,,2") && !app_config_road_routes_valid("1,a&b"));
+    CHECK(!app_config_road_routes_valid("012345678901234567890123456789012")); /* one id too long */
     /* The radio logos, beside the guide. */
     char logo[96];
     app_config_radio_url("https://example.no/md/manifest.json", "p4.jpg", logo, sizeof(logo));
@@ -422,12 +430,15 @@ void test_config(void)
     app_config_sanitize(&d);
     CHECK_STR(d.device_name, "bad-name");
 
-    /* Out-of-range values are brought back in range. */
+    /* Out-of-range values are brought back in range; routes chosen before
+     * aren't kept by a backup without them (one from 1.45). */
+    snprintf(c.road_routes[0], sizeof(c.road_routes[0]), "100141");
     CHECK(app_config_from_json("{\"format\":\"multidisplay-innstillinger\",\"version\":1,"
                                "\"fonts\":{\"title_px\":200},\"locations\":[{\"name\":\"X\",\"lat\":\"60\","
                                "\"lon\":\"10\",\"aircraft_km\":5000,\"show\":0}],\"satellite\":{\"zoom\":5}}", &c, NULL,
                                NULL, err, sizeof(err)));
     CHECK_INT(c.title_px, APP_CONFIG_TITLE_PX_DEFAULT);
+    CHECK_STR(c.road_routes[0], "");
     CHECK_INT(c.radar_km[0], APP_CONFIG_RADAR_KM_DEFAULT);
     CHECK_INT(c.show[0], APP_SHOW_WEATHER);
     CHECK_INT(c.sat_zoom, APP_CONFIG_SAT_ZOOM_DEFAULT);
@@ -440,9 +451,11 @@ void test_config(void)
      * an address: the default and the nearest. */
     CHECK(app_config_from_json("{\"format\":\"multidisplay-innstillinger\",\"version\":1,\"locations\":"
                                "[{\"name\":\"X\",\"lat\":\"60\",\"lon\":\"10\",\"traffic_km\":500,"
-                               "\"traffic_camera\":\"x&y=1\"}]}", &c, NULL, NULL, err, sizeof(err)));
+                               "\"traffic_camera\":\"x&y=1\",\"traffic_routes\":\"1,x&y\"}]}", &c, NULL, NULL,
+                               err, sizeof(err)));
     CHECK_INT(c.road_km[0], APP_CONFIG_ROAD_KM_DEFAULT);
     CHECK_STR(c.road_cam[0], "");
+    CHECK_STR(c.road_routes[0], "");
 
     /* A ship centre with bad coordinates is dropped: ships around the location. */
     CHECK(app_config_from_json("{\"format\":\"multidisplay-innstillinger\",\"version\":1,\"locations\":"

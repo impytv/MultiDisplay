@@ -595,7 +595,8 @@ uint32_t road_poll(int loc, int for_view)
     bool failed = false;
     if (!stamp_fresh(&s_at[loc], RD_FETCH_MS)) {
         const double lat = atof(g_cfg->locations[loc].lat), lon = atof(g_cfg->locations[loc].lon);
-        esp_err_t err = road_fetch(base, lat, lon, g_cfg->road_km[loc], g_cfg->road_cam[loc], s_scratch);
+        esp_err_t err = road_fetch(base, lat, lon, g_cfg->road_km[loc], g_cfg->road_cam[loc],
+                                   g_cfg->road_routes[loc], s_scratch);
         if (err == ESP_OK) {
             diag_ok(DIAG_ROAD);
             if (esp_lv_adapter_lock(-1) == ESP_OK) {

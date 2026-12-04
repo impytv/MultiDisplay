@@ -86,6 +86,9 @@
 #define APP_CONFIG_ROAD_KM_MIN     1
 #define APP_CONFIG_ROAD_KM_MAX     100
 #define APP_CONFIG_ROAD_CAM_MAX    33
+/* The traffic screen's travel-time routes chosen: up to 4 ids, by commas. */
+#define APP_CONFIG_ROAD_ROUTES_N   4
+#define APP_CONFIG_ROAD_ROUTES_MAX 136
 
 /* Ships shorter than this (metres) are not shown; 0 shows every ship. */
 #define APP_CONFIG_SHIP_MIN_LEN_MAX 400
@@ -196,6 +199,7 @@ typedef struct {
      * its road camera ("" = the nearest; letters, digits, '_' and '-'). */
     uint16_t road_km[APP_CONFIG_MAX_LOCATIONS]; /* in [APP_CONFIG_ROAD_KM_MIN, APP_CONFIG_ROAD_KM_MAX] */
     char road_cam[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_CAM_MAX];
+    char road_routes[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_ROUTES_MAX]; /* "" = the nearest */
     /* The stops and lines of location i's departure board ("" = none). */
     char departures[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_DEPARTURES_MAX];
     uint8_t theme; /* APP_THEME_LIGHT or APP_THEME_DARK */
@@ -408,6 +412,11 @@ bool app_config_ota_url_valid(const char *url);
 /* Whether `id` may be a road camera's id: "" (the nearest), or letters,
  * digits, '_' and '-' only. */
 bool app_config_road_cam_valid(const char *id);
+
+/* Whether `ids` may be the travel-time routes chosen: "" (the nearest), or
+ * 1 to APP_CONFIG_ROAD_ROUTES_N ids as app_config_road_cam_valid's, by
+ * commas. */
+bool app_config_road_routes_valid(const char *ids);
 
 /* Whether `id` looks like a Spotify client ID (32 hex digits). */
 bool app_config_spotify_id_valid(const char *id);

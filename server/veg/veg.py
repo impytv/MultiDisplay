@@ -82,6 +82,8 @@ TRAVEL_S = 5 * 60      # travel times fetched this often (Vegvesen's are 5-minut
 TRAVEL_NEAR_KM = 20    # routes this near (and within the radius asked for) are listed
 TRAVEL_MAX = 4         # entries, whole pairs only (the display keeps 4)
 TRAVEL_OLD_S = 20 * 60 # a travel time older than this isn't shown
+ROUTES_KM = 60         # routes listed for choosing (/veg/reiseruter) this near
+ROUTES_LISTED = 80    # a city has many: 40 reach only 15 km in Oslo
 TEXT_MAX = 400
 PLACE_MAX = 200
 
@@ -567,6 +569,61 @@ def set_travel(data):
     return len(Data.travel)
 
 
+def travel_entry(rid, d, now):
+    """Route rid's travel time as the display gets it, None if not fresh."""
+    r, t = Data.routes.get(rid), Data.travel.get(rid)
+    if not r or not t or not t.get("t") or now - t["t"] > TRAVEL_OLD_S:
+        return None
+    return {"navn": r["navn"], "min": round(t["s"] / 60), "normal_min": round(t.get("fri", t["s"]) / 60),
+            "status": t.get("status", ""), "km": d}
+
+
+def pair_of(name):
+    """The same key for a route and its way back."""
+    parts = name.split(" - ")
+    return " - ".join(min(parts, parts[::-1]))
+
+
+def routes_near(lat, lon, km=ROUTES_KM, n=ROUTES_LISTED):
+    """The routes within km of (lat, lon) to choose from on the setup page,
+    nearest first and a route's two ways together: id, name, km. Only
+    routes Vegvesen measures (some are listed but never timed)."""
+    near = []
+    for rid, r in Data.routes.items():
+        if rid not in Data.travel:
+            continue
+        d = round(min(km_between(lat, lon, p[0], p[1]) for p in r["punkter"]), 1)
+        if d <= km:
+            near.append((d, pair_of(r["navn"]), r["navn"], rid))
+    pair_km = {}
+    for d, pair, _, _ in near:
+        pair_km[pair] = min(d, pair_km.get(pair, d))
+    near.sort(key=lambda x: (pair_km[x[1]], x[1], x[2]))
+    if len(near) > n:
+        # Whole pairs only: not one way of the last without the other.
+        while n > 0 and near[n - 1][1] == near[n][1]:
+            n -= 1
+    return [{"id": rid, "navn": name, "km": d} for d, _, name, rid in near[:n]]
+
+
+def travel_chosen(lat, lon, ids, now=None):
+    """The travel times of the routes chosen (ids), in that order but a
+    route's two ways together, at most TRAVEL_MAX; ones without a fresh
+    time are left out."""
+    now = now or time.time()
+    got = []
+    for rid in dict.fromkeys(ids):
+        r = Data.routes.get(rid)
+        if r:
+            d = round(min(km_between(lat, lon, p[0], p[1]) for p in r["punkter"]), 1)
+            e = travel_entry(rid, d, now)
+            if e:
+                got.append(e)
+    order = list(dict.fromkeys(pair_of(e["navn"]) for e in got))
+    got.sort(key=lambda e: order.index(pair_of(e["navn"])))
+    return got[:TRAVEL_MAX]
+
+
 def travel_near(lat, lon, km, now=None):
     """The travel times of the routes nearest (lat, lon), within km and
     TRAVEL_NEAR_KM, nearest first (a route's two ways together): name,
@@ -579,8 +636,7 @@ def travel_near(lat, lon, km, now=None):
             continue
         d = min(km_between(lat, lon, p[0], p[1]) for p in r["punkter"])
         if d <= min(km, TRAVEL_NEAR_KM):
-            parts = r["navn"].split(" - ")
-            pair = " - ".join(min(parts, parts[::-1]))  # the same for a route and its way back
+            pair = pair_of(r["navn"])
             near.append((round(d, 1), pair, r["navn"], t))
     # A route's two ways side by side, at the nearer one's distance.
     pair_km = {}
@@ -756,7 +812,7 @@ def messages_now():
     return msgs
 
 
-def answer(lat, lon, km, cam_id):
+def answer(lat, lon, km, cam_id, route_ids=()):
     cam = Data.cameras.get(cam_id) if cam_id else None
     if cam is None:
         near = nearest_cameras(lat, lon, 1)
@@ -792,7 +848,9 @@ def answer(lat, lon, km, cam_id):
     out["antall"] = len(msgs)
     out["meldinger"] = msgs[:MESSAGES_MAX]
     out["meldinger_tid"] = Data.situations_at
-    travel = travel_near(lat, lon, km)
+    # The routes chosen; none of them timed now (or renumbered by
+    # Vegvesen), the nearest rather than none.
+    travel = (travel_chosen(lat, lon, route_ids) if route_ids else []) or travel_near(lat, lon, km)
     if travel:
         out["reisetider"] = travel
     return out
@@ -844,6 +902,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(503, {"feil": "kameralisten er ikke hentet ennå"})
             return self.json(200, {"kameraer": nearest_cameras(lat, lon, CAMERAS_LISTED)},
                              (("Access-Control-Allow-Origin", "*"),))
+        if url.path == "/veg/reiseruter":
+            if lat is None or lon is None:
+                return self.json(400, {"feil": "lat og lon mangler"})
+            if not Data.routes or not Data.travel:
+                return self.json(503, {"feil": "rutelisten er ikke hentet ennå"})
+            return self.json(200, {"ruter": routes_near(lat, lon)}, (("Access-Control-Allow-Origin", "*"),))
         if url.path == "/veg/sted":
             if lat is None or lon is None:
                 return self.json(400, {"feil": "lat og lon mangler"})
@@ -851,7 +915,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(503, {"feil": "ikke hentet ennå"})
             km = number(q, "km", 1, KM_MAX, 30)
             cam = q.get("kamera", [""])[0]
-            return self.json(200, answer(lat, lon, km, cam if ID_RE.fullmatch(cam) else ""))
+            # The travel-time routes chosen ("ruter=id,id"), else the nearest.
+            ids = [r for r in q.get("ruter", [""])[0].split(",") if ID_RE.fullmatch(r)][:TRAVEL_MAX]
+            return self.json(200, answer(lat, lon, km, cam if ID_RE.fullmatch(cam) else "", ids))
         if url.path == "/veg/bilde":
             cid = q.get("id", [""])[0]
             w, h = number(q, "w", 16, 800), number(q, "h", 16, 480)

@@ -1607,3 +1607,6 @@ Review of the nickname change and the service, for security and speed
   NVS all reported id 000…0; the update-check log had no rate limit or cap
   (now 6 a minute per sender, refused ones not logged, and heal.sh keeps it
   under 4 MB). Fixed in 1.45.1.
+- [x] **233. Choosing the travel-time routes** on the traffic screen: up
+  to four per location under *Reisetider* on the setup page (the veg
+  service's `reiseruter`, measured routes only), else the nearest.

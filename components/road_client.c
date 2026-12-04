@@ -144,14 +144,38 @@ static bool id_ok(const char *id)
     return true;
 }
 
-esp_err_t road_fetch(const char *base, double lat, double lon, int km, const char *cam_id, road_t *out)
+/* Whether `ids` is route ids by commas (each as id_ok's). */
+static bool ids_ok(const char *ids)
+{
+    char one[ROAD_ID_MAX];
+    for (const char *p = ids;;) {
+        const char *comma = strchr(p, ',');
+        const size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (len == 0 || len >= sizeof(one)) {
+            return false;
+        }
+        memcpy(one, p, len);
+        one[len] = '\0';
+        if (!id_ok(one)) {
+            return false;
+        }
+        if (comma == NULL) {
+            return true;
+        }
+        p = comma + 1;
+    }
+}
+
+esp_err_t road_fetch(const char *base, double lat, double lon, int km, const char *cam_id, const char *routes,
+                     road_t *out)
 {
     if (base[0] == '\0') {
         return ESP_ERR_INVALID_STATE;
     }
-    char url[320];
-    const int n = snprintf(url, sizeof(url), "%ssted?lat=%.5f&lon=%.5f&km=%d&kamera=%s", base, lat, lon, km,
-                           id_ok(cam_id) ? cam_id : "");
+    char url[480];
+    const bool chosen = routes != NULL && routes[0] != '\0' && ids_ok(routes);
+    const int n = snprintf(url, sizeof(url), "%ssted?lat=%.5f&lon=%.5f&km=%d&kamera=%s%s%s", base, lat, lon, km,
+                           id_ok(cam_id) ? cam_id : "", chosen ? "&ruter=" : "", chosen ? routes : "");
     if (n < 0 || n >= (int)sizeof(url)) {
         return ESP_ERR_INVALID_SIZE;
     }

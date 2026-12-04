@@ -55,7 +55,7 @@ document.querySelectorAll('.mv').forEach(b=>b.onclick=e=>{e.preventDefault();let
 j=+a.dataset.loc+ +b.dataset.d,o=L[j];if(!o||o.parentNode.hidden)return;
 a.querySelectorAll('input[name]').forEach(x=>{let y=o.querySelector('[name='+x.name.replace(/\d+$/,j)+']');
 if(!y)return;if(x.type=='checkbox'){let c=x.checked;x.checked=y.checked;y.checked=c}else{let v=x.value;x.value=y.value;y.value=v}});
-[a,o].forEach(f=>f.querySelectorAll('input[name^=dep],input[name^=roadcam]').forEach(x=>x.dispatchEvent(new Event('change'))));
+[a,o].forEach(f=>f.querySelectorAll('input[name^=dep],input[name^=roadcam],input[name^=roadrts]').forEach(x=>x.dispatchEvent(new Event('change'))));
 CS.forEach(C=>{let c=C.value;if(c==a.dataset.loc)C.value=j;else if(c==j)C.value=a.dataset.loc});
 T(a);T(o);S();if(o.parentNode.scrollIntoView)o.parentNode.scrollIntoView({block:'nearest',behavior:'smooth'})});
 /* Add: the first unused block; remove: empty it (it isn't saved). */
@@ -64,7 +64,7 @@ document.querySelectorAll('.rm').forEach(b=>b.onclick=()=>{let f=b.closest('fiel
 if(!confirm('Fjerne '+(N(f,'name').value||'stedet')+'?'))return;
 ['name','lat','lon','shipname','shiplat','shiplon'].forEach(k=>N(f,k).value='');f.querySelectorAll('input[type=checkbox]').forEach(x=>x.checked=false);
 let dp=N(f,'dep');dp.value='';dp.dispatchEvent(new Event('change'));let rk=N(f,'roadkm');if(rk)rk.value=rk.dataset.def;
-let rc=N(f,'roadcam');if(rc){rc.value='';rc.dispatchEvent(new Event('change'))}f.parentNode.open=false;f.parentNode.hidden=true;T(f);M();S()});
+let rc=N(f,'roadcam');if(rc){rc.value='';rc.dispatchEvent(new Event('change'))}let rr=N(f,'roadrts');if(rr){rr.value='';rr.dispatchEvent(new Event('change'))}f.parentNode.open=false;f.parentNode.hidden=true;T(f);M();S()});
 /* Place search (Kartverket's place names): for the location, and for
 where its ships are centred. */
 function Q(q,h,pick){let t,c;q.oninput=()=>{clearTimeout(t);if(c)c.abort();let v=q.value.trim();
@@ -77,7 +77,8 @@ if(!h.children.length)h.innerHTML='<small>Ingen treff</small>'})
 .catch(e=>{if(e.name!='AbortError')h.innerHTML='<small>Søket trenger internett.</small>'})},300)};
 q.onkeydown=e=>{if(e.key=='Enter')e.preventDefault()}}
 L.forEach(f=>{const set=(k,n,a,o)=>{N(f,k+'name').value=n;N(f,k+'lat').value=a;N(f,k+'lon').value=o;
-let rc=!k&&N(f,'roadcam');if(rc&&rc.value){rc.value='';rc.dispatchEvent(new Event('change'))}T(f)};
+let rc=!k&&N(f,'roadcam');if(rc&&rc.value){rc.value='';rc.dispatchEvent(new Event('change'))}
+let rr=!k&&N(f,'roadrts');if(rr){rr.value='';rr.dispatchEvent(new Event('change'))}T(f)};
 Q(f.querySelector('.plq'),f.querySelector('.plq+.hits'),(n,a,o)=>set('',n,a,o));
 Q(f.querySelector('.spq'),f.querySelector('.spq+.hits'),(n,a,o)=>set('ship',n,a,o))});
 /* The traffic screen's camera: the nearest to the location, listed by the
@@ -94,6 +95,26 @@ fetch(c.dataset.veg+'kameraer?lat='+encodeURIComponent(a)+'&lon='+encodeURICompo
 .then(j=>fill(j.kameraer||[])).catch(e=>{at='';fill([]);c.options[0].text='Nærmeste kamera (listen kunne ikke hentes)'})};
 c.onchange=()=>{h.value=c.value;pic();S()};h.addEventListener('change',()=>{at='';load();c.value=h.value;pic()});
 ['lat','lon','rd'].forEach(k=>N(f,k).addEventListener('change',load));c.addEventListener('focus',load);if(!c.dataset.veg)c.options[0].text='Nærmeste kamera (trenger oppdateringsadressen)';load()});
+/* The traffic screen's travel-time routes: up to 4 of those near the
+location (the veg/ service's list, a route's two ways together), ticked
+in order; kept in the hidden roadrts field by commas, "" = the nearest. */
+L.forEach(f=>{let d=f.querySelector('.rrs'),h=N(f,'roadrts'),tk=N(f,'rd'),at='';if(!d)return;const MX=4;
+const ids=()=>h.value?h.value.split(','):[];
+const lim=()=>{let n=d.querySelectorAll('input:checked').length;d.querySelectorAll('input').forEach(x=>x.disabled=!x.checked&&n>=MX)};
+const fill=(l,msg)=>{let s=ids(),o='';
+l.forEach(r=>o+='<label><input type=checkbox data-id="'+E(r.id)+'"'+(s.includes(r.id)?' checked':'')+'> '+E(r.navn.split(' - ').join(' – ')+' ('+String(r.km).replace('.',',')+' km)')+'</label>');
+s.filter(i=>!l.some(r=>r.id==i)).forEach(i=>o+='<label><input type=checkbox data-id="'+E(i)+'" checked> Valgt rute ('+E(i)+')</label>');
+d.innerHTML=o||(msg===''?'':'<small>'+E(msg||'Ingen ruter med reisetider i nærheten.')+'</small>');
+d.querySelectorAll('input').forEach(x=>x.onchange=()=>{let c=ids().filter(i=>i!=x.dataset.id);if(x.checked)c.push(x.dataset.id);h.value=c.slice(0,MX).join(',');lim();S()});lim()};
+const load=()=>{let a=N(f,'lat').value.trim().replace(',','.'),o=N(f,'lon').value.trim().replace(',','.');
+if(!tk.checked||!d.dataset.veg||!a||!o||a+o==at)return;at=a+o;
+fetch(d.dataset.veg+'reiseruter?lat='+encodeURIComponent(a)+'&lon='+encodeURIComponent(o)).then(r=>r.ok?r.json():Promise.reject())
+.then(j=>fill(j.ruter||[])).catch(e=>{at='';fill([],'Rutelisten kunne ikke hentes.')})};
+/* Fetching only while the screen is ticked, and saying so only then. */
+const wait=()=>fill([],!d.dataset.veg?'Trenger oppdateringsadressen.':tk.checked&&N(f,'lat').value.trim()?'Henter rutene …':'');
+h.addEventListener('change',()=>{at='';wait();load()});
+['lat','lon','rd'].forEach(k=>N(f,k).addEventListener('change',()=>{at='';wait();load()}));
+wait();load()});
 /* Unsaved changes. */
 let dirty=false;function S(){dirty=true;document.getElementById('dirty').textContent='Ulagrede endringer'}
 /* Not settings: the place searches, "Vis passordet" and the backup's checkbox. */

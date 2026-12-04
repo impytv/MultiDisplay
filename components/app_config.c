@@ -80,6 +80,10 @@ static void sanitize_view_settings(app_config_t *c)
         if (!app_config_road_cam_valid(c->road_cam[i])) {
             c->road_cam[i][0] = '\0'; /* the nearest */
         }
+        c->road_routes[i][APP_CONFIG_ROAD_ROUTES_MAX - 1] = '\0';
+        if (!app_config_road_routes_valid(c->road_routes[i])) {
+            c->road_routes[i][0] = '\0'; /* the nearest */
+        }
         if (c->ship_min_len_m[i] > APP_CONFIG_SHIP_MIN_LEN_MAX) {
             c->ship_min_len_m[i] = 0;
         }
@@ -337,6 +341,10 @@ esp_err_t app_config_load(app_config_t *out)
     if (nvs_get_blob(h, "roadcams", out->road_cam, &len) != ESP_OK || len != sizeof(out->road_cam)) {
         memset(out->road_cam, 0, sizeof(out->road_cam));
     }
+    len = sizeof(out->road_routes); /* the nearest routes if never saved */
+    if (nvs_get_blob(h, "roadrts", out->road_routes, &len) != ESP_OK || len != sizeof(out->road_routes)) {
+        memset(out->road_routes, 0, sizeof(out->road_routes));
+    }
     len = sizeof(out->ship_min_len_m);
     if (nvs_get_blob(h, "shipminlens", out->ship_min_len_m, &len) != ESP_OK ||
         len != sizeof(out->ship_min_len_m)) {
@@ -536,6 +544,7 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_blob(h, "deps", cfg->departures, sizeof(cfg->departures));
     if (err == ESP_OK) err = nvs_set_blob(h, "roadkms", cfg->road_km, sizeof(cfg->road_km));
     if (err == ESP_OK) err = nvs_set_blob(h, "roadcams", cfg->road_cam, sizeof(cfg->road_cam));
+    if (err == ESP_OK) err = nvs_set_blob(h, "roadrts", cfg->road_routes, sizeof(cfg->road_routes));
     if (err == ESP_OK) err = save_bits(h, "autoshow", "autoshowhi", cfg->auto_show);
     if (err == ESP_OK) err = nvs_set_u16(h, "autoidle", cfg->auto_idle_min);
     if (err == ESP_OK) err = nvs_set_u16(h, "autodwell", cfg->auto_dwell_s);
@@ -737,6 +746,34 @@ bool app_config_road_cam_valid(const char *id)
         }
     }
     return true;
+}
+
+bool app_config_road_routes_valid(const char *ids)
+{
+    if (ids[0] == '\0') {
+        return true;
+    }
+    if (strlen(ids) >= APP_CONFIG_ROAD_ROUTES_MAX) {
+        return false;
+    }
+    int n = 0;
+    for (const char *p = ids;;) {
+        const char *comma = strchr(p, ',');
+        const size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        char id[APP_CONFIG_ROAD_CAM_MAX];
+        if (len == 0 || len >= sizeof(id) || ++n > APP_CONFIG_ROAD_ROUTES_N) {
+            return false;
+        }
+        memcpy(id, p, len);
+        id[len] = '\0';
+        if (!app_config_road_cam_valid(id)) {
+            return false;
+        }
+        if (comma == NULL) {
+            return true;
+        }
+        p = comma + 1;
+    }
 }
 
 void app_config_road_url(const char *ota_url, char *out, size_t out_len)

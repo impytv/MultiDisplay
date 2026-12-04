@@ -241,7 +241,15 @@ static char *build_screen_settings(char *p, char *end, const app_config_t *cfg, 
                       "<img class=rci alt='' hidden>"
                       "<small>Bilde fra et av Statens vegvesens vegkameraer, v&aelig;ret m&aring;lt ved vegen "
                       "n&aelig;rmest kameraet, og trafikkmeldingene innenfor radiusen. Hentes gjennom "
-                      "oppdateringssiden, som m&aring; ha brukernavn og passord til Vegvesenets DATEX-data.</small></div>");
+                      "oppdateringssiden, som m&aring; ha brukernavn og passord til Vegvesenets DATEX-data.</small>"
+                      "<label>Reisetider</label><input name=roadrts%d type=hidden value=\"", i);
+        if (filled) {
+            p = html_escape_append(p, end, cfg->road_routes[i]);
+        }
+        p = buf_append(p, end, "\"><div class=rrs data-veg=\"");
+        p = html_escape_append(p, end, veg);
+        p = buf_append(p, end, "\"></div><small>Velg opptil %d ruter (begge veier av en rute teller som to). "
+                      "Ingen valgt: de n&aelig;rmeste.</small></div>", APP_CONFIG_ROAD_ROUTES_N);
         break;
     }
     case APP_SHOW_DEPARTURES:
@@ -1766,10 +1774,12 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
     uint16_t road_km[APP_CONFIG_MAX_LOCATIONS] = { 0 };
     char road_cam[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_CAM_MAX] = { 0 };
     char (*deps)[APP_CONFIG_DEPARTURES_MAX] = calloc(APP_CONFIG_MAX_LOCATIONS, APP_CONFIG_DEPARTURES_MAX);
+    char (*road_rts)[APP_CONFIG_ROAD_ROUTES_MAX] = calloc(APP_CONFIG_MAX_LOCATIONS, APP_CONFIG_ROAD_ROUTES_MAX);
     app_location_t *ship_at = calloc(APP_CONFIG_MAX_LOCATIONS, sizeof(*ship_at));
-    if (deps == NULL || ship_at == NULL) {
+    if (deps == NULL || ship_at == NULL || road_rts == NULL) {
         free(deps);
         free(ship_at);
+        free(road_rts);
         return httpd_resp_send_500(req);
     }
     /* The clock's outdoor temperature: a location by its place in the form
@@ -1803,6 +1813,7 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         if (!app_config_coord_valid(lat, true) || !app_config_coord_valid(lon, false)) {
             free(deps);
             free(ship_at);
+            free(road_rts);
             httpd_resp_set_status(req, "400 Bad Request");
             return httpd_resp_sendstr(req,
                 "<meta charset=utf-8><p>Ugyldig: hvert sted m&aring; ha en "
@@ -1902,6 +1913,11 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         if (!form_field(body, key, road_cam[n], sizeof(road_cam[n])) || !app_config_road_cam_valid(road_cam[n])) {
             road_cam[n][0] = '\0'; /* the nearest */
         }
+        snprintf(key, sizeof(key), "roadrts%d", i);
+        if (!form_field(body, key, road_rts[n], APP_CONFIG_ROAD_ROUTES_MAX) ||
+            !app_config_road_routes_valid(road_rts[n])) {
+            road_rts[n][0] = '\0'; /* the nearest */
+        }
         n++;
     }
 
@@ -1942,10 +1958,12 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         cfg->road_km[i] = road_km[i] ? road_km[i] : APP_CONFIG_ROAD_KM_DEFAULT;
     }
     memcpy(cfg->road_cam, road_cam, sizeof(cfg->road_cam));
+    memcpy(cfg->road_routes, road_rts, sizeof(cfg->road_routes));
     memcpy(cfg->departures, deps, sizeof(cfg->departures));
     memcpy(cfg->ship_at, ship_at, sizeof(cfg->ship_at));
     free(deps);
     free(ship_at);
+    free(road_rts);
 
     if (app_config_save(cfg) != ESP_OK) {
         return httpd_resp_send_500(req);

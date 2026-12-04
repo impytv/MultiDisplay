@@ -562,7 +562,10 @@ around it, from Statens vegvesen's DATEX II data:
   (closures in red), the road and where, the text, and how far away. As
   many as there is room for, then "og N til".
 - **Travel times** above the messages, on the two routes Vegvesen measures
-  nearest the location (within the radius and 20 km): the route and its
+  nearest the location (within the radius and 20 km), or up to four routes
+  chosen under **Reisetider** (the setup page lists the 80 measured
+  nearest, within 60 km; a route's two ways are two; the nearest again
+  while none of those chosen has a time): the route and its
   way back together, "Grefsen – Karihaugen", then "→ 8 min ← 19 min
   (+12)", a delay of 3 minutes and 30 % over free flow orange, red when
   Vegvesen calls the traffic heavy or congested. Vegvesen measures about
@@ -574,8 +577,9 @@ Vegvesen itself: the update site's `veg` service (`server/veg/veg.py`)
 holds the login (`DATEX_USER` and `DATEX_PASSWORD` in `server/.env`),
 fetches the road weather every 10 minutes and the lists of cameras and
 weather stations daily, and answers at `/veg/`:
-`sted?lat=&lon=&km=&kamera=` (what the screen shows, with `reisetider`:
-the travel times, fetched every 5 minutes, and the routes daily), `kameraer?lat=&lon=`
+`sted?lat=&lon=&km=&kamera=&ruter=` (what the screen shows, with `reisetider`:
+the travel times, fetched every 5 minutes, and the routes daily; `ruter`
+the ids chosen, by commas), `kameraer?lat=&lon=` and `reiseruter?lat=&lon=`
 (for the setup page) and `bilde?id=&w=&h=` (a camera's picture made the
 screen's size, fetched from Vegvesen at most once a minute). The traffic
 messages come by DATEX's delta pull: every 2 minutes only the situations
@@ -583,7 +587,8 @@ changed since the last pull (a few KB to a few hundred), with all of them
 (~23 MB, ~2.4 MB compressed) fetched afresh every 6 hours and after a
 failed pull, in case one is taken away without an end. A display
 without an update address can't show the screen, and says so. In backups:
-`traffic_km` and `traffic_camera` per location (`""` = the nearest).
+`traffic_km`, `traffic_camera` and `traffic_routes` per location (`""` =
+the nearest).
 
 ### Calendar
 
