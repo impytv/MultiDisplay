@@ -258,7 +258,7 @@ esp_err_t adsb_owners_fill(adsb_result_t *res, int max_fetches)
         const owner_entry_t *hit = find(a->reg);
         if (hit == NULL && max_fetches > 0) {
             max_fetches--;
-            adsb_role_t role;
+            adsb_role_t role = ADSB_ROLE_NONE;
             esp_err_t err = lookup(a->reg, &role);
             if (err == ESP_OK || err == ESP_ERR_INVALID_RESPONSE) { /* an answer: not asked again */
                 owner_entry_t *e = slot();

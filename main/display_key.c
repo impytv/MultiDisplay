@@ -2,7 +2,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
@@ -12,8 +14,13 @@
 #include "mbedtls/pk.h"
 #include "mbedtls/sha256.h"
 #include "nvs.h"
+#include "clock.h"
+#include "share_util.h"
+#include "yr_client.h"
 
 static const char *TAG = "key";
+
+#define APP_KEY_URL_MAX 640
 
 /* The reports' and the sharing's tasks: not both making the key at once. */
 static SemaphoreHandle_t s_lock;
@@ -113,4 +120,59 @@ bool display_key_id(char out[17])
         snprintf(out + 2 * i, 3, "%02x", sha[i]);
     }
     return true;
+}
+
+bool display_key_sign_request(const char *what, const char *method, const char *path, const uint8_t *body,
+                              size_t body_len, display_key_req_t *out)
+{
+    uint8_t rnd[16], sha[32], text_sha[32];
+    char text[480];
+    esp_fill_random(rnd, sizeof(rnd));
+    for (int i = 0; i < 16; i++) {
+        snprintf(out->nonce + 2 * i, 3, "%02x", rnd[i]);
+    }
+    const int64_t now = (int64_t)time(NULL);
+    mbedtls_sha256(body ? body : (const uint8_t *)"", body ? body_len : 0, sha, 0);
+    const size_t n = signed_text_for(what, method, path, now, out->nonce, sha, text, sizeof(text));
+    if (n == 0) {
+        return false;
+    }
+    mbedtls_sha256((const uint8_t *)text, n, text_sha, 0);
+    if (!display_key_sign(text_sha, out->key, sizeof(out->key), out->sig, sizeof(out->sig))) {
+        ESP_LOGE(TAG, "Couldn't sign");
+        return false;
+    }
+    snprintf(out->when, sizeof(out->when), "%lld", (long long)now);
+    return true;
+}
+
+esp_err_t display_key_get(const char *what, const char *base, const char *path, int timeout_ms, http_buf_t *out,
+                          const char *tag)
+{
+    if (!clock_is_set()) {
+        return ESP_ERR_INVALID_STATE; /* the site refuses a time far off */
+    }
+    /* In PSRAM: the weather task's stack has a TLS handshake on top. */
+    struct work {
+        char url[APP_KEY_URL_MAX];
+        display_key_req_t sig;
+    } *w = heap_caps_malloc(sizeof(struct work), MALLOC_CAP_SPIRAM);
+    if (w == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t err = ESP_OK;
+    const int n = snprintf(w->url, sizeof(w->url), "%s%s", base, path);
+    if (n < 0 || (size_t)n >= sizeof(w->url)) {
+        err = ESP_ERR_INVALID_SIZE;
+    } else if (!display_key_sign_request(what, "GET", path, NULL, 0, &w->sig)) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        const char *const headers[] = { "X-Skjerm-Nokkel", w->sig.key, "X-Skjerm-Tid", w->sig.when,
+                                        "X-Skjerm-Nonce", w->sig.nonce, "X-Skjerm-Signatur", w->sig.sig, NULL };
+        http_buf_reset(out);
+        err = http_get_buf_hdrs(w->url, yr_client_user_agent(), timeout_ms, strncmp(w->url, "https://", 8) == 0, out,
+                                tag, headers);
+    }
+    heap_caps_free(w);
+    return err;
 }

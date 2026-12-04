@@ -31,6 +31,14 @@
 size_t share_signed_text(const char *method, const char *path, int64_t t, const char *nonce,
                          const uint8_t body_sha[32], char *out, size_t out_len);
 
+/* The same for another service of the update site: "<what>\n<method>\n..."
+ * - SIGNED_FOR_VEG for veg/ (server/veg/veg.py's signed_text). A
+ * signature for one service is no good for another. */
+#define SIGNED_FOR_DELING "vaertavla-deling-1"
+#define SIGNED_FOR_VEG    "vaertavla-veg-1"
+size_t signed_text_for(const char *what, const char *method, const char *path, int64_t t, const char *nonce,
+                       const uint8_t body_sha[32], char *out, size_t out_len);
+
 /* Whether `id` is a shared picture's id. */
 bool share_id_ok(const char *id);
 

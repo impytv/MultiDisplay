@@ -51,6 +51,11 @@ esp_err_t http_get_stream(const char *url, const char *user_agent, int timeout_m
 esp_err_t http_get_buf(const char *url, const char *user_agent, int timeout_ms, bool verify, http_buf_t *b,
                        const char *tag);
 
+/* http_get_buf with more request headers: name, value, name, value, ...,
+ * NULL (NULL for none). */
+esp_err_t http_get_buf_hdrs(const char *url, const char *user_agent, int timeout_ms, bool verify, http_buf_t *b,
+                            const char *tag, const char *const *headers);
+
 /* MET's terms (api.met.no) ask clients to wait until a response's Expires
  * before asking again, and then to ask with If-Modified-Since. One of these
  * per resource and location, kept with the data it describes. */

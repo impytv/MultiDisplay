@@ -936,6 +936,21 @@ uint8_t app_config_load_last_view(void)
     return view;
 }
 
+esp_err_t app_config_save_web_pass(const char *kept)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_str(h, "webpass", kept);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    return err;
+}
+
 esp_err_t app_config_save_xmas_now(uint8_t on)
 {
     nvs_handle_t h;

@@ -28,17 +28,39 @@ and answers the displays, at /veg/ of the update site through nginx:
         nearest), the road weather nearest it, and the traffic messages in
         force now within km of the place, nearest first (see answer()).
     GET /veg/bilde?id=..&w=..&h=..
-        The camera's picture as a baseline JPEG of exactly w x h (at most
-        800 x 480), cut to fill; fetched from Vegvesen at most once a
-        minute per camera.
+        The camera's picture as a baseline JPEG of exactly w x h (the
+        screen's 448 x 336 or the setup page's 224 x 168), cut to fill;
+        fetched from Vegvesen at most once a minute per camera.
+    GET /veg/varsom?lat=..&lon=..
+        NVE's warnings (varsom.no) for a place, for the weather screen
+        beside MET's: flood and landslide (by the municipality the place is
+        in, from Kartverket) and avalanche (by the place's avalanche
+        region, from danger level 3): {"varsler": [{"type", "navn",
+        "omrade", "farge" (1 yellow, 2 orange, 3 red), "fra", "til"}]},
+        the worst first, one day's warning joined to the next where they
+        are the same. NVE's flood and landslide warnings are fetched
+        every VARSOM_S; the avalanche warning per place when asked, kept
+        AVALANCHE_S.
+
+/veg/sted, /veg/varsom and the screen's /veg/bilde are asked by the
+displays themselves, signed with the display's key as deling/ is (see
+signed_by: "vaertavla-veg-1\n<method>\n<path>\n<time>\n<nonce>\n<hex
+SHA-256 of the body>" in the headers X-Skjerm-Nokkel, -Tid, -Nonce and
+-Signatur; main/display_key.c). Any key will do - the firmware is public,
+so this keeps out scrapers and crawlers, not a determined user - and each
+nonce once. Until UNSIGNED_UNTIL (a date, YYYY-MM-DD; "" = never) one
+without a signature is still answered, for displays not yet updated. What
+the setup page asks for from the browser (kameraer, reiseruter and the
+small picture) stays open.
 
 The data is open (NLOD), so nothing here is secret but the login; nginx
-limits how often one sender may ask. What Vegvesen sends is treated as
-data: texts are cut and lose control characters.
+limits how often one sender may ask. What Vegvesen and NVE send is treated
+as data: texts are cut and lose control characters.
 """
 
 import base64
 import gzip
+import hashlib
 import http.server
 import io
 import json
@@ -48,11 +70,16 @@ import re
 import socketserver
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import load_der_public_key
 from PIL import Image
 
 PORT = 8080
@@ -86,6 +113,21 @@ ROUTES_KM = 60         # routes listed for choosing (/veg/reiseruter) this near
 ROUTES_LISTED = 80    # a city has many: 40 reach only 15 km in Oslo
 TEXT_MAX = 400
 PLACE_MAX = 200
+SCREEN_IMAGE = (448, 336)  # the traffic screen's picture: asked signed
+UNSIGNED_UNTIL = os.environ.get("UNSIGNED_UNTIL", "")
+MAX_SKEW_S = 600       # a signature this old or older is refused
+VARSOM = "https://api01.nve.no/hydrology/forecast/{}/api/Warning/1/{}/{}"
+VARSOM_KINDS = {"flood/v1.0.10": ("flom", "Flomfare"), "landslide/v1.0.10": ("jordskred", "Jordskredfare")}
+AVALANCHE = ("https://api01.nve.no/hydrology/forecast/avalanche/v6.3.0/api/AvalancheWarningByCoordinates/Simple/"
+             "{:.3f}/{:.3f}/1/{}/{}")
+KOMMUNE = "https://ws.geonorge.no/kommuneinfo/v1/punkt?nord={:.4f}&ost={:.4f}&koordsys=4258"
+VARSOM_S = 15 * 60     # NVE's flood and landslide warnings fetched this often
+VARSOM_STALE_S = 3 * 3600  # older than this (failing), not answered
+AVALANCHE_S = 30 * 60  # one place's avalanche warning kept this long
+AVALANCHE_STALE_S = 12 * 3600  # and used this long while NVE can't be asked
+AVALANCHE_MIN = 3      # danger levels shown: 3 (orange) and up
+PLACES_MAX = 2000      # places' municipalities and avalanche warnings kept
+VARSOM_MAX = 6         # warnings in a reply (the display keeps 4)
 
 ID_RE = re.compile(r"[0-9A-Za-z_-]{1,32}")
 CTRL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
@@ -856,6 +898,261 @@ def answer(lat, lon, km, cam_id, route_ids=()):
     return out
 
 
+def signed_text(method, path, t, nonce, body):
+    return f"vaertavla-veg-1\n{method}\n{path}\n{t}\n{nonce}\n{hashlib.sha256(body).hexdigest()}".encode()
+
+
+seen_lock = threading.Lock()
+seen = {}  # (key id, nonce): when, for MAX_SKEW_S * 2
+
+
+def signed_by(headers, method, path, body=b"", now=None):
+    """The key id of the display that signed the request, or (HTTP status,
+    reason) if it isn't signed as it should be: (401, "not signed") when
+    there is no signature at all."""
+    now = time.time() if now is None else now
+    key_b64 = headers.get("X-Skjerm-Nokkel", "")
+    nonce = headers.get("X-Skjerm-Nonce", "")
+    if not key_b64 and not headers.get("X-Skjerm-Signatur"):
+        return 401, "not signed"
+    try:
+        der = base64.b64decode(key_b64, validate=True)
+        sig = base64.b64decode(headers.get("X-Skjerm-Signatur", ""), validate=True)
+        t = int(headers.get("X-Skjerm-Tid", ""))
+    except ValueError:
+        return 401, "bad signature"
+    if not 0 < len(der) <= 200 or not 0 < len(sig) <= 80 or not re.fullmatch(r"[0-9a-f]{16,64}", nonce):
+        return 401, "bad signature"
+    if abs(now - t) > MAX_SKEW_S:
+        return 401, "wrong time"
+    try:
+        key = load_der_public_key(der)
+    except (ValueError, TypeError):
+        return 401, "not a key"
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
+        return 401, "not a key"
+    try:
+        key.verify(sig, signed_text(method, path, t, nonce, body), ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature:
+        return 401, "wrong signature"
+    kid = hashlib.sha256(der).hexdigest()[:16]
+    with seen_lock:
+        for k in [k for k, w in seen.items() if now - w > 2 * MAX_SKEW_S]:
+            del seen[k]
+        if (kid, nonce) in seen:
+            return 409, "seen before"
+        seen[(kid, nonce)] = now
+    return kid
+
+
+noted = {}  # key id, or "usignert <sender>": the day it was last logged
+
+
+def note_sender(who, headers):
+    """Log each display's key, and each sender asking unsigned, once a day:
+    which displays sign, and when unsigned asks can be turned off."""
+    if isinstance(who, tuple) and who[1] != "not signed":
+        return
+    sender = headers.get("X-Sender", "")
+    what = f"usignert {sender if re.fullmatch(r'[0-9a-fA-F.:]{2,45}', sender) else '?'}" if isinstance(who, tuple) else who
+    today = time.strftime("%Y-%m-%d")
+    with seen_lock:
+        if noted.get(what) == today or len(noted) > 10000:
+            return
+        noted[what] = today
+    log(f"{'unsigned asks from ' + what[9:] if isinstance(who, tuple) else 'signed by ' + what} today")
+
+
+def unsigned_allowed(today=None):
+    """Whether a request without a signature is still answered (displays
+    from before 1.47.0, till they update)."""
+    today = today or time.strftime("%Y-%m-%d")
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", UNSIGNED_UNTIL)) and today <= UNSIGNED_UNTIL
+
+
+# NVE's flood and landslide warnings (all of Norway, a few days), and the
+# places' municipalities and avalanche warnings.
+class Varsom:
+    lock = threading.Lock()
+    warnings = []   # {"type", "navn", "omrade", "farge", "fra", "til", "kommuner"}
+    at = 0          # when they were fetched
+    kommune = {}    # (lat, lon) rounded: (municipality number or "", when)
+    avalanche = {}  # (lat, lon) rounded: (warnings, when)
+
+
+def nve_get(url, timeout=30):
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Vaertavla-veg/1"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read(4 << 20))
+
+
+def nve_level(level):
+    """NVE's activity level (2 yellow, 3 orange, 4 red) as the display's
+    colour (1-3), 0 for none (1 = green)."""
+    try:
+        n = int(level)
+    except (TypeError, ValueError):
+        return 0
+    return min(n, 4) - 1 if n >= 2 else 0
+
+
+def parse_varsom(data, kind, name):
+    """NVE's flood or landslide Warning list: those of a colour."""
+    out = []
+    for w in data if isinstance(data, list) else []:
+        if not isinstance(w, dict):
+            continue
+        colour = nve_level(w.get("ActivityLevel"))
+        start, end = when(w.get("ValidFrom") or ""), when(w.get("ValidTo") or "")
+        towns = {m for m in str(w.get("MunicipalityCsvString") or "").split(";") if re.fullmatch(r"\d{4}", m)}
+        if colour and not towns:
+            log(f"varsom: a {kind} warning without municipalities ({w.get('Area')!r})")
+        if not colour or not start or not end or not towns:
+            continue
+        out.append({"type": kind, "navn": name, "omrade": clean(w.get("Area"), 96), "farge": colour,
+                    "fra": start, "til": end, "kommuner": towns})
+    return out
+
+
+def join_days(warnings):
+    """One day's warning and the next joined where they are the same kind,
+    colour and area and follow on (NVE's days end at 06:59 or 23:59:59)."""
+    out = []
+    for w in sorted(warnings, key=lambda w: (w["type"], w["omrade"], w["farge"], w["fra"])):
+        last = out[-1] if out else None
+        if (last and last["type"] == w["type"] and last["omrade"] == w["omrade"] and last["farge"] == w["farge"]
+                and last.get("kommuner") == w.get("kommuner") and w["fra"] - last["til"] <= 120):
+            last["til"] = max(last["til"], w["til"])
+        else:
+            out.append(dict(w))
+    return out
+
+
+def fetch_varsom(now=None):
+    now = time.time() if now is None else now
+    day0 = time.strftime("%Y-%m-%d", time.localtime(now))
+    day2 = time.strftime("%Y-%m-%d", time.localtime(now + 2 * 86400))
+    got = []
+    for path, (kind, name) in VARSOM_KINDS.items():
+        got += parse_varsom(nve_get(VARSOM.format(path, day0, day2)), kind, name)
+    with Varsom.lock:
+        Varsom.warnings = got
+        Varsom.at = int(now)
+    return len(got)
+
+
+def varsom_poller():
+    while True:
+        try:
+            t0 = time.time()
+            n = fetch_varsom()
+            log(f"varsom: {n} flood and landslide warnings in {time.time() - t0:.1f} s")
+            wait = VARSOM_S
+        except Exception as e:  # noqa: BLE001 - keep trying
+            log(f"varsom failed: {e!r}")
+            wait = RETRY_S
+        time.sleep(wait)
+
+
+def kept(cache, key, now, max_age):
+    with Varsom.lock:
+        v = cache.get(key)
+    return v[0] if v is not None and now - v[1] < max_age else None
+
+
+def keep(cache, key, value, now):
+    with Varsom.lock:
+        if len(cache) >= PLACES_MAX:
+            for k in sorted(cache, key=lambda k: cache[k][1])[: PLACES_MAX // 4]:
+                del cache[k]
+        cache[key] = (value, now)
+
+
+def kommune_of(lat, lon, now):
+    """The number of the municipality (lat, lon) is in, "" at sea or
+    abroad; None if Kartverket can't be asked now."""
+    key = (round(lat, 3), round(lon, 3))
+    k = kept(Varsom.kommune, key, now, 30 * 86400)
+    if k is not None:
+        return k
+    try:
+        k = str(nve_get(KOMMUNE.format(lat, lon), 10).get("kommunenummer") or "")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:  # 404: in no municipality
+            log(f"kommune {key}: {e!r}")
+            return None
+        k = ""
+    except Exception as e:  # noqa: BLE001
+        log(f"kommune {key}: {e!r}")
+        return None
+    k = k if re.fullmatch(r"\d{4}", k) else ""
+    keep(Varsom.kommune, key, k, now)
+    return k
+
+
+def parse_avalanche(data):
+    """NVE's AvalancheWarningByCoordinates/Simple: the days from
+    AVALANCHE_MIN up (3 orange, 4 and 5 red)."""
+    out = []
+    for w in data if isinstance(data, list) else []:
+        if not isinstance(w, dict):
+            continue
+        try:
+            level = int(w.get("DangerLevel"))
+        except (TypeError, ValueError):
+            continue
+        start, end = when(w.get("ValidFrom") or ""), when(w.get("ValidTo") or "")
+        if level < AVALANCHE_MIN or not start or not end:
+            continue
+        out.append({"type": "snoskred", "navn": "Snøskredfare", "omrade": clean(w.get("RegionName"), 96),
+                    "farge": 2 if level == 3 else 3, "fra": start, "til": end + 1})
+    return join_days(out)
+
+
+def avalanche_at(lat, lon, now):
+    """The avalanche warnings for (lat, lon)'s region; None if NVE can't be
+    asked now."""
+    key = (round(lat, 2), round(lon, 2))
+    a = kept(Varsom.avalanche, key, now, AVALANCHE_S)
+    if a is not None:
+        return a
+    day0 = time.strftime("%Y-%m-%d", time.localtime(now))
+    day2 = time.strftime("%Y-%m-%d", time.localtime(now + 2 * 86400))
+    try:
+        a = parse_avalanche(nve_get(AVALANCHE.format(lat, lon, day0, day2), 15))
+    except Exception as e:  # noqa: BLE001
+        log(f"avalanche {key}: {e!r}")
+        # NVE down a moment: what was had (its ended days left out by the
+        # caller), rather than a warning gone from the screens.
+        return kept(Varsom.avalanche, key, now, AVALANCHE_STALE_S)
+    keep(Varsom.avalanche, key, a, now)
+    return a
+
+
+def varsom_answer(lat, lon, now=None):
+    """(HTTP status, reply) for /veg/varsom."""
+    now = time.time() if now is None else now
+    with Varsom.lock:
+        warnings, at = Varsom.warnings, Varsom.at
+    if not at or now - at > VARSOM_STALE_S:
+        return 503, {"feil": "varslene er ikke hentet"}
+    k = kommune_of(lat, lon, now)
+    if k is None:
+        return 502, {"feil": "fant ikke kommunen"}
+    got = [w for w in warnings if k and k in w["kommuner"] and w["til"] > now]
+    snow = avalanche_at(lat, lon, now)
+    got += [w for w in snow or [] if w["til"] > now]
+    got = join_days(got)
+    got.sort(key=lambda w: (-w["farge"], w["fra"]))
+    out = [{x: w[x] for x in ("type", "navn", "omrade", "farge", "fra", "til")} for w in got[:VARSOM_MAX]]
+    reply = {"varsler": out}
+    if len(got) > VARSOM_MAX:
+        reply["mer"] = len(got) - VARSOM_MAX
+    if snow is None:
+        reply["uten_snoskred"] = True
+    return 200, reply
+
+
 def number(q, name, lo, hi, default=None):
     try:
         v = float(q.get(name, [""])[0])
@@ -893,8 +1190,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             age = int(time.time()) - Data.situations_at if Data.situations_at else None
             ok = age is not None and age <= HEALTH_STALE_S
             return self.json(200 if ok else 503, {"ok": ok, "meldinger_alder_s": age,
-                                                  "kameraer": len(Data.cameras)})
+                                                  "kameraer": len(Data.cameras),
+                                                  "varsom_alder_s": int(time.time()) - Varsom.at if Varsom.at else None})
         lat, lon = number(q, "lat", 50, 82), number(q, "lon", -10, 40)
+        w, h = number(q, "w", 16, 800), number(q, "h", 16, 480)
+        if url.path in ("/veg/sted", "/veg/varsom") or (url.path == "/veg/bilde" and (w, h) == SCREEN_IMAGE):
+            who = signed_by(self.headers, "GET", self.path[len("/veg/"):] if self.path.startswith("/veg/") else "")
+            note_sender(who, self.headers)
+            if isinstance(who, tuple) and not (who[1] == "not signed" and unsigned_allowed()):
+                sender = self.headers.get("X-Sender", "")
+                log(f"refused {url.path} from {sender if re.fullmatch(r'[0-9a-fA-F.:]{2,45}', sender) else '?'}: {who[1]}")
+                return self.json(who[0], {"feil": who[1]})
+        if url.path == "/veg/varsom":
+            if lat is None or lon is None:
+                return self.json(400, {"feil": "lat og lon mangler"})
+            return self.json(*varsom_answer(lat, lon))
         if url.path == "/veg/kameraer":
             if lat is None or lon is None:
                 return self.json(400, {"feil": "lat og lon mangler"})
@@ -920,7 +1230,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(200, answer(lat, lon, km, cam if ID_RE.fullmatch(cam) else "", ids))
         if url.path == "/veg/bilde":
             cid = q.get("id", [""])[0]
-            w, h = number(q, "w", 16, 800), number(q, "h", 16, 480)
             if not ID_RE.fullmatch(cid) or cid not in Data.cameras or (w, h) not in IMAGE_SIZES:
                 return self.json(400, {"feil": "ukjent kamera eller størrelse"})
             try:
@@ -950,5 +1259,6 @@ if __name__ == "__main__":
         refresher("GetPredefinedTravelTimeLocations", TABLE_S, set_routes)
         refresher("GetTravelTimeData", TRAVEL_S, set_travel)
         threading.Thread(target=situation_poller, daemon=True, name="GetSituation").start()
+    threading.Thread(target=varsom_poller, daemon=True, name="varsom").start()
     log(f"port {PORT}")
     Server(("", PORT), Handler).serve_forever()

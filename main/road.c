@@ -27,10 +27,12 @@
 
 #include "app.h"
 #include "diag.h"
+#include "display_key.h"
 #include "draw.h"
 #include "nb_text.h"
 #include "road.h"
 #include "road_client.h"
+#include "share_util.h"
 #include "theme.h"
 #include "waveshare_rgb_lcd_port.h"
 
@@ -522,16 +524,41 @@ static bool decode(const uint8_t *jpg, size_t len, uint16_t *px)
     return ok;
 }
 
+/* What the screen shows for (lat, lon), from the veg/ service at `base`,
+ * asked signed with the display's key (server/veg/veg.py). */
+static esp_err_t fetch_sted(const char *base, double lat, double lon, int km, const char *cam, const char *routes,
+                            road_t *out)
+{
+    char path[320];
+    if (!road_sted_path(lat, lon, km, cam, routes, path, sizeof(path))) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    http_buf_t b = { .max = ROAD_JSON_MAX };
+    esp_err_t err = display_key_get(SIGNED_FOR_VEG, base, path, ROAD_TIMEOUT_MS, &b, TAG);
+    if (err == ESP_OK && (b.buf == NULL || !road_parse(b.buf, out))) {
+        ESP_LOGE(TAG, "Couldn't read the traffic reply");
+        err = ESP_ERR_INVALID_RESPONSE;
+    }
+    http_buf_free(&b);
+    return err;
+}
+
 /* Camera `cam`'s picture for location `loc`. Decoded straight into the
  * pixels on show, under the lock (a few tens of ms): PSRAM is too short
  * for a second picture to decode into while the first stays. */
 static bool fetch_picture(const char *base, int loc, const char *cam)
 {
-    uint8_t *jpg = NULL;
-    size_t len = 0;
-    if (road_get_image(base, cam, RD_IMG_W, RD_IMG_H, &jpg, &len) != ESP_OK) {
+    char path[96];
+    if (!road_image_path(cam, RD_IMG_W, RD_IMG_H, path, sizeof(path))) {
         return false;
     }
+    http_buf_t b = { .max = ROAD_IMAGE_MAX };
+    if (display_key_get(SIGNED_FOR_VEG, base, path, ROAD_TIMEOUT_MS, &b, TAG) != ESP_OK || b.len == 0) {
+        http_buf_free(&b);
+        return false;
+    }
+    uint8_t *jpg = (uint8_t *)b.buf;
+    const size_t len = b.len;
     uint16_t *px = s_px; /* only this task changes s_px */
     if (px == NULL) {
         px = heap_caps_aligned_alloc(16, (size_t)RD_IMG_W * RD_IMG_H * 2, MALLOC_CAP_SPIRAM);
@@ -595,7 +622,7 @@ uint32_t road_poll(int loc, int for_view)
     bool failed = false;
     if (!stamp_fresh(&s_at[loc], RD_FETCH_MS)) {
         const double lat = atof(g_cfg->locations[loc].lat), lon = atof(g_cfg->locations[loc].lon);
-        esp_err_t err = road_fetch(base, lat, lon, g_cfg->road_km[loc], g_cfg->road_cam[loc],
+        esp_err_t err = fetch_sted(base, lat, lon, g_cfg->road_km[loc], g_cfg->road_cam[loc],
                                    g_cfg->road_routes[loc], s_scratch);
         if (err == ESP_OK) {
             diag_ok(DIAG_ROAD);

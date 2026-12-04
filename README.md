@@ -447,8 +447,23 @@ Each location that shows weather is checked against [MET Norway's MetAlerts
 API](https://api.met.no/weatherapi/metalerts/2.0/documentation) (the same
 "farevarsel" warnings shown on yr.no), refreshed on its own 10-minute cadence.
 MET gives every alert whose area covers the location's coordinates and that
-hasn't ended - in force now, or issued for later. When a location has one
-or more:
+hasn't ended - in force now, or issued for later.
+
+NVE's warnings from [varsom.no](https://www.varsom.no/) are shown the same
+way: **Flomfare** (flood) and **Jordskredfare** (landslide, slush and debris
+flows) for the municipality the location is in, yellow, orange or red, and
+**Snøskredfare** (avalanche) for its avalanche region from danger level 3
+(orange; 4 and 5 red) - level 2 holds for most mountains all winter. The
+display asks the update site's `veg` service (`/veg/varsom?lat=&lon=`,
+every 15 minutes), which fetches NVE's flood and landslide warnings for
+the whole country every 15 minutes, finds the municipality from Kartverket
+(kept a month per place) and asks NVE for the place's avalanche warning
+(kept 30 minutes); one day's warning is joined to the next where they are
+the same. MET's and NVE's are merged per location, the worst four kept
+(`(+N)` counts the rest). A display without an update address gets MET's
+only.
+
+When a location has one or more:
 
 - Its weather detail screen shows the worst one at the top, between the
   location's name and the clock, with the area it's meant for
@@ -581,12 +596,22 @@ weather stations daily, and answers at `/veg/`:
 the travel times, fetched every 5 minutes, and the routes daily; `ruter`
 the ids chosen, by commas), `kameraer?lat=&lon=` and `reiseruter?lat=&lon=`
 (for the setup page) and `bilde?id=&w=&h=` (a camera's picture made the
-screen's size, fetched from Vegvesen at most once a minute). The traffic
+screen's size, fetched from Vegvesen at most once a minute), and NVE's
+warnings for the weather screen (`varsom?lat=&lon=`, above). What a display
+asks for itself (`sted`, `varsom` and the screen's 448x336 picture) is
+signed with its own key, as for shared pictures (`display_key_get`:
+`vaertavla-veg-1`, the method, the path, the time, a nonce and the body's
+SHA-256, in `X-Skjerm-Nokkel`, `-Tid`, `-Nonce` and `-Signatur`); any key
+will do (the firmware is public, so it keeps out scrapers, not a determined
+user), each nonce once. What the setup page asks for from the browser stays
+open. Displays from before 1.47.0 don't sign: they are answered till
+`VEG_UNSIGNED_UNTIL` in `server/.env` (2027-01-15 if not set; "" = never). The traffic
 messages come by DATEX's delta pull: every 2 minutes only the situations
 changed since the last pull (a few KB to a few hundred), with all of them
 (~23 MB, ~2.4 MB compressed) fetched afresh every 6 hours and after a
 failed pull, in case one is taken away without an end. A display
-without an update address can't show the screen, and says so. In backups:
+without an update address can't show the screen, and says so. A message's
+text cut after two lines ends in "..". In backups:
 `traffic_km`, `traffic_camera` and `traffic_routes` per location (`""` =
 the nearest).
 
@@ -1178,7 +1203,9 @@ it: upright, at most 800 × 480, without EXIF (where a photo was taken stays
 with whoever took it). It keeps them in `server/delte-bilder/`
 (`MULTIDISPLAY_SHARED` for another place) - `skjermer.json`, `bilder.json`
 and `bilder/<id>.jpg` - and takes at most 3,000 pictures or 2 GB in all,
-100 a day from one display and ten new displays a day. nginx takes GETs
+100 a day from one display and ten new displays a day; a display not yet
+approved may change its name at most every ten minutes, and a rejected one
+not at all. nginx takes GETs
 and POSTs of at most 2 MB at `/deling/`, 60 a minute (30 at once) from
 one sender.
 
@@ -1248,6 +1275,15 @@ the days, the channel, the room and the volume, and when each next rings
 without the fade-in; the button then reads **Stopp** (for an hour, or till
 pressed), as it does after an alarm has rung. What went wrong, if anything
 ("Fant ikke høyttaleren ..."), shows at the top for 15 s.
+
+An alarm that can't be started (the speaker not found, Sonos not
+answering) is tried again for five minutes; if it still won't, its card
+says so in red ("Startet ikke 06:30: Fant ikke høyttaleren Soverom.") for
+12 hours, or till it rings or a **Test** works, and the display lights on
+the alarm screen, so whoever wakes sees why there was no radio. The ring's
+panel also goes by itself when the alarm is stopped elsewhere (the Sonos
+app, the speaker's own button): the screen asks the room every 30 seconds
+while the panel is up.
 
 The scheduling is plain C (`components/alarm_sched.c`), tested on the host;
 the page, the ringing and the screen are `main/alarm.c`. In backups:
@@ -1504,7 +1540,11 @@ under a random key kept on the display, not the password, and scripts in
 pages can't read it (HttpOnly) or send it from other sites (SameSite).
 curl and scripts give it as HTTP Basic, with any user name
 (`curl -u x:PASSWORD …`). It travels unencrypted, so don't reuse an
-important one. After a wrong password the display checks no other for a
+important one. It is kept as a salted hash (PBKDF2-HMAC-SHA256, 10,000
+rounds: `$p1$<salt>$<hash>`), not as typed; a password saved by 1.46 or
+before is hashed at the first start of 1.47, which logs browsers out once
+(the cookie is made from what is kept); going back to 1.46 then needs BOOT
+held at power-on, and the password set again. After a wrong password the display checks no other for a
 second (429 meanwhile).
 
 The display only answers requests addressed to it: its IP, or its name

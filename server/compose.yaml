@@ -173,6 +173,9 @@ services:
     environment:
       DATEX_USER: ${DATEX_USER:-}
       DATEX_PASSWORD: ${DATEX_PASSWORD:-}
+      # Displays from before 1.47.0 ask unsigned: answered till this date
+      # (YYYY-MM-DD, "" = never), so they have time to update.
+      UNSIGNED_UNTIL: ${VEG_UNSIGNED_UNTIL-2027-01-15}
       # Norwegian time for the cameras' Exif times, without zone files.
       TZ: CET-1CEST,M3.5.0,M10.5.0/3
     networks:

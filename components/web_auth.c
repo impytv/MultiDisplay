@@ -18,6 +18,51 @@ bool web_auth_secret_equal(const char *a, const char *b)
     return diff == 0;
 }
 
+static int hex_val(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static bool hex_bytes(const char *s, uint8_t *out, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        const int hi = hex_val(s[2 * i]), lo = hi < 0 ? -1 : hex_val(s[2 * i + 1]);
+        if (lo < 0) {
+            return false;
+        }
+        out[i] = (uint8_t)(hi << 4 | lo);
+    }
+    return true;
+}
+
+bool web_auth_pass_parse(const char *stored, uint8_t salt[WEB_AUTH_SALT_LEN], uint8_t hash[WEB_AUTH_HASH_LEN])
+{
+    return stored != NULL && strlen(stored) == WEB_AUTH_STORED_LEN && strncmp(stored, "$p1$", 4) == 0 &&
+           hex_bytes(stored + 4, salt, WEB_AUTH_SALT_LEN) && stored[4 + 2 * WEB_AUTH_SALT_LEN] == '$' &&
+           hex_bytes(stored + 5 + 2 * WEB_AUTH_SALT_LEN, hash, WEB_AUTH_HASH_LEN);
+}
+
+void web_auth_pass_format(const uint8_t salt[WEB_AUTH_SALT_LEN], const uint8_t hash[WEB_AUTH_HASH_LEN], char *out)
+{
+    char *p = out + sprintf(out, "$p1$");
+    for (int i = 0; i < WEB_AUTH_SALT_LEN; i++) {
+        p += sprintf(p, "%02x", salt[i]);
+    }
+    *p++ = '$';
+    for (int i = 0; i < WEB_AUTH_HASH_LEN; i++) {
+        p += sprintf(p, "%02x", hash[i]);
+    }
+}
+
+bool web_auth_bytes_equal(const uint8_t *a, const uint8_t *b, size_t n)
+{
+    uint8_t diff = 0;
+    for (size_t i = 0; i < n; i++) {
+        diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+}
+
 bool web_auth_host_ok(const char *host, const char *ip, const char *portal_ip, const char *name)
 {
     if (host == NULL) {

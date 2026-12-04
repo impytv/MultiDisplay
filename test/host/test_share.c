@@ -16,6 +16,12 @@ static void test_signed(void)
     CHECK_INT(n, strlen(out));
     CHECK_INT(share_signed_text("GET", "bilder", 1, "00ff", empty, out, 60), 0);
     CHECK_STR(out, "");
+    /* veg/'s: another first line, so one service's signature is no good
+     * for the other. */
+    const size_t nv = signed_text_for(SIGNED_FOR_VEG, "GET", "sted?lat=59.9&lon=10.7", 1794000000, "00ff", empty, out,
+                                      sizeof(out));
+    static const char want[] = "vaertavla-veg-1\nGET\nsted?lat=59.9&lon=10.7\n1794000000\n00ff\ne3b0c442";
+    CHECK(nv == sizeof(want) - 1 + 56 && strncmp(out, want, sizeof(want) - 1) == 0);
 }
 
 static void test_ids(void)

@@ -8,7 +8,13 @@
 size_t share_signed_text(const char *method, const char *path, int64_t t, const char *nonce,
                          const uint8_t body_sha[32], char *out, size_t out_len)
 {
-    int n = snprintf(out, out_len, "vaertavla-deling-1\n%s\n%s\n%lld\n%s\n", method, path, (long long)t, nonce);
+    return signed_text_for(SIGNED_FOR_DELING, method, path, t, nonce, body_sha, out, out_len);
+}
+
+size_t signed_text_for(const char *what, const char *method, const char *path, int64_t t, const char *nonce,
+                       const uint8_t body_sha[32], char *out, size_t out_len)
+{
+    int n = snprintf(out, out_len, "%s\n%s\n%s\n%lld\n%s\n", what, method, path, (long long)t, nonce);
     if (n < 0 || (size_t)n + 64 >= out_len) {
         if (out_len > 0) {
             out[0] = '\0';

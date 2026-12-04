@@ -25,6 +25,11 @@ typedef void (*wifi_provision_status_fn)(const char *msg);
  *
  * NVS must already be initialised. `cfg` is copied.
  */
+/* The setup password as typed made into the form it is kept in (a salted
+ * PBKDF2 hash, web_auth.h), into out (at least WEB_AUTH_STORED_LEN + 1);
+ * "" stays "". False if it can't be made. Takes a moment (PBKDF2). */
+bool wifi_provision_pass_keep(const char *typed, char *out, size_t len);
+
 esp_err_t wifi_provision_connect(const app_config_t *cfg, wifi_provision_status_fn status);
 
 /* Have wifi_provision_connect call `fn` once the network stack is up, just

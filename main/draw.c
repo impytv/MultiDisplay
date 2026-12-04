@@ -13,6 +13,8 @@
 #include "esp_jpeg_dec.h"
 #include "esp_log.h"
 
+#include "misc/lv_text_private.h"
+
 #include "app.h"
 #include "draw.h"
 #include "nb_text.h"
@@ -175,9 +177,42 @@ void draw_text_wrap(lv_layer_t *layer, const char *txt, int x, int y, int w, int
         draw_text_fit(layer, txt, x, y, w, color); /* one line, ".." if cut */
         return;
     }
-    const int h = lines * lv_font_get_line_height(g_font_body);
+    const int lh = lv_font_get_line_height(g_font_body);
+    const int h = lines * lh;
     if (!draw_visible(layer, x, y, x + w - 1, y + h - 1)) {
         return;
+    }
+    /* More than `lines` lines: the last one shown ends in ".." (the first
+     * lines - 1 as LVGL wraps them, the rest of the text cut to one line). */
+    if (draw_text_lines(txt, w, lines + 1) > lines) {
+        lv_text_attributes_t at = { .max_width = w, .text_flags = LV_TEXT_FLAG_NONE };
+        const uint32_t len = (uint32_t)strlen(txt);
+        uint32_t off = 0;
+        for (int i = 0; i < lines - 1 && off < len; i++) {
+            const uint32_t n = lv_text_get_next_line(txt + off, len - off, g_font_body, NULL, &at);
+            if (n == 0) {
+                break;
+            }
+            off += n;
+        }
+        char head[256], rest[128];
+        if (off > 0 && off < len && off < sizeof(head)) { /* else as LVGL wraps it, without ".." */
+            const size_t hn = off < sizeof(head) ? off : sizeof(head) - 1;
+            memcpy(head, txt, hn);
+            head[hn] = '\0';
+            /* The rest on one line: a line break in it would wrap. */
+            size_t rn = 0;
+            for (const char *p = txt + off; *p == ' ' || *p == '\n'; p++) {
+                off++;
+            }
+            for (const char *p = txt + off; *p && rn < sizeof(rest) - 1; p++) {
+                rest[rn++] = *p == '\n' ? ' ' : *p;
+            }
+            rest[rn] = '\0';
+            draw_text_wrap(layer, head, x, y, w, lines - 1, color);
+            draw_text_fit(layer, rest, x, y + (lines - 1) * lh, w, color);
+            return;
+        }
     }
     lv_draw_label_dsc_t d;
     lv_draw_label_dsc_init(&d);

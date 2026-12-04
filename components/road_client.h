@@ -73,16 +73,18 @@ typedef struct {
 /* Parse the service's /veg/sted reply into *out. False if it isn't one. */
 bool road_parse(const char *json, road_t *out);
 
-/* `base` below is the service's address, app_config_road_url's. */
+#define ROAD_TIMEOUT_MS 20000
+#define ROAD_JSON_MAX   (32 * 1024) /* ~6 KB for twelve messages */
+#define ROAD_IMAGE_MAX  (256 * 1024)
 
-/* Fetch what the screen shows for (lat, lon): messages within `km`, camera
- * `cam_id` ("" = the nearest), the travel times of `routes` (ids by
- * commas, "" = the nearest routes). */
-esp_err_t road_fetch(const char *base, double lat, double lon, int km, const char *cam_id, const char *routes,
-                     road_t *out);
+/* What follows veg/ to ask for what the screen shows for (lat, lon):
+ * messages within `km`, camera `cam_id` ("" = the nearest), the travel
+ * times of `routes` (ids by commas, "" = the nearest routes). False if it
+ * doesn't fit. Asked signed (main/road.c, display_key_get). */
+bool road_sted_path(double lat, double lon, int km, const char *cam_id, const char *routes, char *out, size_t len);
 
-/* Camera `cam_id`'s picture as a baseline JPEG of exactly w x h, in PSRAM,
- * for the caller to free(). */
-esp_err_t road_get_image(const char *base, const char *cam_id, int w, int h, uint8_t **jpg, size_t *len);
+/* What follows veg/ for camera `cam_id`'s picture as a baseline JPEG of
+ * exactly w x h. False for a camera id that isn't one. */
+bool road_image_path(const char *cam_id, int w, int h, char *out, size_t len);
 
 #endif

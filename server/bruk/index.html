@@ -110,7 +110,7 @@ Ved siden av hvert skjermbilde er det en <b>i automatisk bytte</b>-boks (se <a h
 <section class="card" id="oversikt">
 <h3>Oversikt</h3>
 <p>Én rad per sted som viser vær, og fire kolonner med seks timers mellomrom. Hver kolonne har værsymbol, temperatur og nedbør for de seks timene. Kuldegrader står i blått.
-En farget prikk ved stedsnavnet betyr at Meteorologisk institutt har sendt ut farevarsel for stedet. Fargen er gul, oransje eller rød etter hvor alvorlig varselet er.</p>
+En farget prikk ved stedsnavnet betyr at det er sendt ut farevarsel for stedet, fra Meteorologisk institutt eller NVE. Fargen er gul, oransje eller rød etter hvor alvorlig varselet er.</p>
 <div class="set"><b>Oppsett</b>Andre skjermer → Oversikt → <i>Vis oversikten</i> (på fra start) og <i>i automatisk bytte</i>.</div>
 <figure><img src="skjermer/oversikt.jpg" alt="Oversikt med været for fem steder" loading="lazy"><figcaption>Oversikten. Vestpollen har et gult farevarsel.</figcaption></figure>
 </section>
@@ -256,7 +256,8 @@ Med <i>Last ned bilder som andre skjermer deler</i> henter skjermen selv bildene
 </ul>
 <p>En ny alarm legges inn under <i>Legg til en alarm</i> nederst; trykk på den for å åpne skjemaet, og så <i>Legg til</i>. En alarm som er lagret, endres i skjemaet sitt og lagres med <i>Lagre</i>. Under hver alarm står det når den ringer neste gang. <i>Slett alarm</i> fjerner den.</p>
 <p><b>Hopp over en gang:</b> <i>Hopp over neste</i> under en alarm gjør at den ikke ringer neste gang, for eksempel en fridag. <i>Ikke hopp over likevel</i> angrer det. <b>Ferie:</b> under <i>Pause</i> øverst velger du en dato, og ingen alarmer ringer til og med den dagen. <i>Fjern pausen</i> slår dem på igjen.</p>
-<p><b>Når alarmen ringer</b>, lyser skjermen opp og viser alarmskjermen med to store knapper: <i>Slumre 9 min</i>, som stopper radioen og ringer igjen om ni minutter, og <i>Stopp</i>. Dette krever at alarmskjermen er slått på (se under). Ellers lyser bare skjermen opp.</p>
+<p><b>Når alarmen ringer</b>, lyser skjermen opp og viser alarmskjermen med to store knapper: <i>Slumre 9 min</i>, som stopper radioen og ringer igjen om ni minutter, og <i>Stopp</i>. Dette krever at alarmskjermen er slått på (se under). Ellers lyser bare skjermen opp. Stopper du alarmen i Sonos-appen, forsvinner knappene av seg selv etter en liten stund.</p>
+<p><b>Når alarmen ikke fikk startet</b> radioen, for eksempel fordi høyttaleren var slått av, prøver skjermen igjen i fem minutter. Går det fortsatt ikke, lyser skjermen opp, og alarmskjermen viser i rødt hvorfor, for eksempel «Startet ikke 06:30: Fant ikke høyttaleren Soverom.».</p>
 <p><b>Alarmskjermen</b> viser alarmene med klokkeslett, dager, kanal, høyttaler og volum, og når hver ringer neste gang. Med <i>Test</i> starter du kanalen på høyttaleren med volumet (sluttvolumet, uten økningen), så du kan høre at det passer. Knappen blir da til <i>Stopp</i>, som stopper radioen igjen. Det samme gjelder etter at en alarm har ringt.</p>
 <div class="set"><b>Oppsett</b>Andre skjermer → Alarmer → <i>Vis alarmene</i> og <i>i automatisk bytte</i>. Selve alarmene stilles inn på alarmsiden.</div>
 <figure><img src="skjermer/alarmer.jpg" alt="Alarmskjermen med to alarmer, hver med en Test-knapp" loading="lazy"><figcaption>To alarmer. Den øverste er slått av.</figcaption></figure>
@@ -271,6 +272,7 @@ Med <i>Last ned bilder som andre skjermer deler</i> henter skjermen selv bildene
 Natten er skyggelagt. Ved siden av klokken står soloppgang og solnedgang, og UV-indeksen når den er 3 eller mer («UV 5»). I mørketiden står det hvor mange dager det er til sola er tilbake («Sola tilbake om 42 dager»), og under midnattssola hvor mange dager den varer. Når det begynner eller slutter å regne innen halvannen time, står det i stedet for eksempel «Nedbør om 50 min».</p>
 <ul>
 <li><b>Farevarsler</b> fra Meteorologisk institutt vises øverst i gult, oransje eller rødt. En stripe i samme farge over diagrammet viser når varselet gjelder.</li>
+<li><b>Varsler fra NVE</b> (varsom.no) vises på samme måte: <i>Flomfare</i> og <i>Jordskredfare</i> for kommunen stedet ligger i, og <i>Snøskredfare</i> for snøskredregionen fra faregrad 3 (oransje) og opp. Står det «(+2)» etter varselet, er det to varsler til.</li>
 <li><b>Nordlys</b> vises som grønne søyler fra toppen i timer det er verdt å se etter nordlys, altså når det er mørkt, høyst halvparten av himmelen er dekket av skyer, og Yr varsler mer enn lav aktivitet.</li>
 </ul>
 <div class="set"><b>Oppsett</b>Steder → stedet → <i>Vær</i>. Bare steder med <i>Vær</i> kommer med i oversikten.</div>
@@ -419,6 +421,7 @@ En ny versjon som ikke virker, rulles tilbake av seg selv.</li>
 <tr><td>«Ingen WiFi» eller «Ingen internett» nede til venstre</td><td>Skjermen er uten nett, eller ingenting har kunnet hentes de siste to minuttene. Den prøver igjen av seg selv.</td></tr>
 <tr><td>Oransje tekst nederst på et skjermbilde</td><td>Siste henting feilet, så skjermbildet viser eldre data.</td></tr>
 <tr><td>«Klokken er ikke stilt»</td><td>Skjermen har ikke fått tiden fra nettet. Sjekk at den er på internett.</td></tr>
+<tr><td>«Startet ikke 06:30: ...» i rødt på alarmskjermen</td><td>Alarmen fikk ikke startet radioen. Sjekk at høyttaleren er på og har samme navn som i Sonos-appen, og prøv med <i>Test</i>.</td></tr>
 <tr><td>«Fant ikke noe minnekort» på bildeskjermen</td><td>Det er ikke noe kort i skjermen, eller det sitter ikke helt inne.</td></tr>
 <tr><td>«Minnekortet kan ikke leses»</td><td>Kortet er formatert slik at skjermen ikke kan lese det, for eksempel som NTFS. Formater det som exFAT eller FAT32 på en PC eller Mac. Da slettes alt på kortet.</td></tr>
 <tr><td>Nettet <b>Værtavla-XXXX</b> dukker opp</td><td>Skjermen kommer ikke på WiFi og har åpnet oppsettnettet. Koble til det og gå til <b>http://192.168.4.1/</b> (se <a href="../montering/#oppsett">første oppstart</a>).</td></tr>

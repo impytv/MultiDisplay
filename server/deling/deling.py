@@ -10,7 +10,10 @@ is at /deling/ of the update site, through nginx:
                                is kept as "venter" (waiting) and pushed;
                                the nickname is shown with what it shares,
                                and "opptatt": true says an approved display
-                               has it already (it is then not taken)
+                               has it already (it is then not taken);
+                               "senere": true that a display waiting for
+                               approval renamed itself too soon
+                               (RENAME_S): it is to ask again later
     GET  bilder?grupper=a,b   {"navn": [...], "bilder": [{"id", "gruppe",
                                "mitt": true, "fra": n}]}: the pictures in
                                those of the display's groups (all of them
@@ -97,6 +100,7 @@ MAX_PICTURES = 3000  # the display lists at most this many (share.c)
 MAX_BYTES = 2 * 1024 * 1024 * 1024
 PER_KEY_DAY = 100
 NEW_KEYS_DAY = 10
+RENAME_S = 600  # a display not approved may change its name this often
 MAX_SKEW_S = 600
 GROUP = re.compile(r"[a-z0-9_-]{1,24}")
 PIC_ID = re.compile(r"[0-9a-f]{12}")
@@ -241,10 +245,22 @@ def remove_picture(index, pid):
 # ---- The displays' requests ----
 
 
+def renamable(k, now=None):
+    """Whether a display's name and nickname may change: an approved one's
+    always; one waiting at most once per RENAME_S (the name is what it is
+    approved by, and every change writes skjermer.json); a rejected one's
+    never."""
+    status = k.get("status", "venter")
+    if status == "godkjent":
+        return True
+    now = time.time() if now is None else now
+    return status == "venter" and now - k.get("endret", 0) >= RENAME_S
+
+
 def me(kid, key_b64, q):
     navn = clean_text(q.get("navn", [""])[0], 40) or "Ukjent skjerm"
     nick = " ".join(clean_text(q.get("kallenavn", [""])[0], 40).split())
-    taken = False
+    taken = later = False
     with locked():
         keys = load(KEYS_FILE)
         k = keys.get(kid)
@@ -264,9 +280,14 @@ def me(kid, key_b64, q):
                              "nokkel": key_b64}
             save(KEYS_FILE, keys)
         elif k.get("navn") != navn or k.get("kallenavn", "") != nick:
-            k["navn"] = navn
-            k["kallenavn"] = nick
-            save(KEYS_FILE, keys)
+            if renamable(k):
+                k["navn"] = navn
+                k["kallenavn"] = nick
+                if k.get("status") != "godkjent":
+                    k["endret"] = int(time.time())
+                save(KEYS_FILE, keys)
+            elif k.get("status", "venter") == "venter":
+                later = True  # renamed too soon: the display asks again later
     if new:
         log(f"new display {kid} ({navn}) waits")
         threading.Thread(
@@ -281,6 +302,8 @@ def me(kid, key_b64, q):
     out = {"status": status, "grupper": k.get("grupper", []) if status == "godkjent" else []}
     if taken:
         out["opptatt"] = True
+    if later:
+        out["senere"] = True
     return 200, out
 
 

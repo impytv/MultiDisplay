@@ -1,7 +1,8 @@
 # Static analysis (November 2026, 1.36.1)
 
 The four findings below were fixed in 1.36.2 (docs/improvements.md,
-161-164). To be run again: item 165.
+161-164). To be run again: item 165. A second run (December 2026, 1.46.0) is
+at the end.
 
 The display's own C code (the 65 files of `main/` and `components/` in
 `build/compile_commands.json`), the setup page's scripts and the server and
@@ -117,3 +118,47 @@ $T/venv/bin/semgrep scan --config p/c --config p/default --metrics=off main comp
 The whole run takes a few minutes on the Pi (clang-tidy about one, with four
 at once). Expect the noise described above; what is new since this report
 is what to look at.
+
+## Second run (December 2026, 1.46.0)
+
+The same tools, as above, on 1.46.0 (79 C files now, 202 targets for
+semgrep): clang-tidy 23.1.6 (LLVM), cppcheck 2.17.1, flawfinder 2.0.20 and
+semgrep 1.184 (516 rules). The C files changed most since the first run -
+the alarms, sharing, the aurora, ISS and traffic screens, the memory-card
+cache - were followed up by hand where a tool pointed.
+
+- **clang-tidy:** 257 warnings in the project's own files. 89 are
+  `atoi`/`strtol` without error reporting (as before), 52 implicit widening
+  in a multiplication (sizes far below the limit), 28 LVGL's flag values
+  cast to an enum (`EnumCastOutOfRange`, LVGL's way), 24 assignments in an
+  `if`. The Clang Static Analyzer's 21 others were each followed back:
+  - `adsb_owners.c`: `role` stored unset if `lookup` failed with
+    `ESP_ERR_INVALID_RESPONSE` from `esp_http_client_perform` - **fixed in
+    1.47.0** (docs/improvements.md, 234).
+  - False alarms, as in the first run: `cJSON_IsString(NULL)` is false
+    (own_events.c, share.c, sonos_parse.c), `via_count <= ENTUR_MAX_VIA`,
+    `at[]` filled for every aircraft (radar.c), a room always picked when
+    there are rooms (sonos.c), `va_end` in diag.c, pointer subtractions
+    within one buffer (iss.c, radar.c), indexes from a read already bounded
+    (sd_cache.c, sonos_client.c, share.c, the captive DNS's `len + 16`
+    check in wifi_provision.c), a float loop counter over a few steps
+    (radar.c).
+  - Dead stores of the last `buf_append` result (alarm.c) and of `n` after
+    the last `snprintf` (road.c): left.
+- **cppcheck:** no warnings; 40 style notes (pointers that could be
+  `const`, two variables' scope, a shadowed name in app_config_json.c, the
+  two conditions in entur_client.c it misreads as before) and the `asm`
+  label in wifi_provision.c it can't parse.
+- **flawfinder:** 39 hits at level 4, all format strings joined from
+  literal macros, `sprintf` into a buffer sized for it (ais_client.c), or
+  "access" in Spotify's names (its "race" hits). None reach the code from
+  outside.
+- **semgrep:** 26 findings, none in the C code: urllib with a URL from a
+  variable in the build scripts and the services (all from constants or
+  checked ids), an `http://multidisplay.local/` link in the user guide (the
+  display has no TLS), and the bidi characters deling.py's `CONTROL`
+  pattern strips on purpose.
+
+The run took about 15 minutes on the Pi, most of it clang-tidy. The
+compile database was made with a script that drops the Xtensa-only gcc
+flags and the response file, as described above.

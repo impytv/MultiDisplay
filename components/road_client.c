@@ -7,15 +7,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
-#include "http_util.h"
 #include "road_client.h"
-#include "yr_client.h"
 
-static const char *TAG = "road_client";
-
-#define ROAD_TIMEOUT_MS 20000
-#define ROAD_JSON_MAX   (32 * 1024) /* ~6 KB for twelve messages */
-#define ROAD_IMAGE_MAX  (256 * 1024)
 
 /* `name`'s text into dst, cut at a whole UTF-8 character; "" if absent. */
 static void get_str(const cJSON *o, const char *name, char *dst, size_t len)
@@ -166,53 +159,19 @@ static bool ids_ok(const char *ids)
     }
 }
 
-esp_err_t road_fetch(const char *base, double lat, double lon, int km, const char *cam_id, const char *routes,
-                     road_t *out)
+bool road_sted_path(double lat, double lon, int km, const char *cam_id, const char *routes, char *out, size_t len)
 {
-    if (base[0] == '\0') {
-        return ESP_ERR_INVALID_STATE;
-    }
-    char url[480];
     const bool chosen = routes != NULL && routes[0] != '\0' && ids_ok(routes);
-    const int n = snprintf(url, sizeof(url), "%ssted?lat=%.5f&lon=%.5f&km=%d&kamera=%s%s%s", base, lat, lon, km,
+    const int n = snprintf(out, len, "sted?lat=%.5f&lon=%.5f&km=%d&kamera=%s%s%s", lat, lon, km,
                            id_ok(cam_id) ? cam_id : "", chosen ? "&ruter=" : "", chosen ? routes : "");
-    if (n < 0 || n >= (int)sizeof(url)) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-    char *body = NULL;
-    esp_err_t err = http_get_body(url, yr_client_user_agent(), ROAD_TIMEOUT_MS, ROAD_JSON_MAX, &body, TAG);
-    if (err != ESP_OK) {
-        return err;
-    }
-    const bool ok = road_parse(body, out);
-    free(body);
-    if (!ok) {
-        ESP_LOGE(TAG, "Couldn't read the traffic reply");
-        return ESP_ERR_INVALID_RESPONSE;
-    }
-    return ESP_OK;
+    return n > 0 && (size_t)n < len;
 }
 
-esp_err_t road_get_image(const char *base, const char *cam_id, int w, int h, uint8_t **jpg, size_t *len)
+bool road_image_path(const char *cam_id, int w, int h, char *out, size_t len)
 {
-    *jpg = NULL;
-    *len = 0;
-    if (base[0] == '\0' || !id_ok(cam_id)) {
-        return ESP_ERR_INVALID_ARG;
+    if (!id_ok(cam_id)) {
+        return false;
     }
-    char url[320];
-    const int n = snprintf(url, sizeof(url), "%sbilde?id=%s&w=%d&h=%d", base, cam_id, w, h);
-    if (n < 0 || n >= (int)sizeof(url)) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-    http_buf_t b = { .max = ROAD_IMAGE_MAX };
-    esp_err_t err = http_get_buf(url, yr_client_user_agent(), ROAD_TIMEOUT_MS, strncmp(url, "https://", 8) == 0, &b,
-                                 TAG);
-    if (err != ESP_OK || b.len == 0) {
-        http_buf_free(&b);
-        return err != ESP_OK ? err : ESP_FAIL;
-    }
-    *jpg = (uint8_t *)b.buf;
-    *len = b.len;
-    return ESP_OK;
+    const int n = snprintf(out, len, "bilde?id=%s&w=%d&h=%d", cam_id, w, h);
+    return n > 0 && (size_t)n < len;
 }

@@ -7,7 +7,8 @@
 #include "http_util.h"
 
 /* The alerts kept for a point: the most severe, when it has more (a storm
- * can bring wind, waves, flood, landslide and avalanche at once). */
+ * can bring wind and waves from MET, flood, landslide and avalanche from
+ * NVE, at once). */
 #define MET_ALERTS_MAX 4
 
 /* MET Norway's three warning colours, in increasing severity - the numeric
@@ -51,5 +52,16 @@ typedef struct {
 bool met_alerts_parse(const char *json, met_alerts_t *out);
 
 esp_err_t met_alerts_client_fetch(double lat, double lon, met_alerts_t *out, http_cache_t *cache);
+
+/* NVE's warnings (flood, landslide, avalanche: varsom.no) for a place, as
+ * the update site's veg/ service gives them (/veg/varsom, server/veg/veg.py),
+ * into `out` in MET's shape: the name ("Flomfare"), the area, the colour
+ * and when. False if it isn't such a reply. */
+bool met_alerts_parse_varsom(const char *json, met_alerts_t *out);
+
+/* MET's and NVE's alerts for a place as one list (either may be NULL or
+ * not valid): the worst MET_ALERTS_MAX, the rest counted in `more`. Valid
+ * if either is. */
+void met_alerts_merge(const met_alerts_t *a, const met_alerts_t *b, met_alerts_t *out);
 
 #endif

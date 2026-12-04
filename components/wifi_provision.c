@@ -25,6 +25,8 @@
 #include "lwip/inet.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/md.h"
+#include "mbedtls/pkcs5.h"
+#include "mbedtls/sha256.h"
 #include "esp_random.h"
 #include "nvs.h"
 #include "ota_writer.h"
@@ -891,6 +893,56 @@ static uint32_t client_addr(httpd_req_t *req)
     return 0;
 }
 
+static bool pass_derive(const char *pw, const uint8_t salt[WEB_AUTH_SALT_LEN], uint8_t out[WEB_AUTH_HASH_LEN])
+{
+    return mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, (const unsigned char *)pw, strlen(pw), salt,
+                                         WEB_AUTH_SALT_LEN, WEB_AUTH_PASS_ITER, WEB_AUTH_HASH_LEN, out) == 0;
+}
+
+bool wifi_provision_pass_keep(const char *typed, char *out, size_t len)
+{
+    uint8_t salt[WEB_AUTH_SALT_LEN], hash[WEB_AUTH_HASH_LEN];
+    if (len <= WEB_AUTH_STORED_LEN) {
+        return false;
+    }
+    if (typed[0] == '\0') {
+        out[0] = '\0';
+        return true;
+    }
+    esp_fill_random(salt, sizeof(salt));
+    if (!pass_derive(typed, salt, hash)) {
+        return false;
+    }
+    web_auth_pass_format(salt, hash, out);
+    return true;
+}
+
+/* The SHA-256 of the password last given right, so a browser sending it
+ * with every request (HTTP Basic) isn't held up by PBKDF2 each time. httpd
+ * task only. */
+static uint8_t s_pass_ok_sha[32];
+static bool s_pass_ok;
+
+/* Whether `given` is the setup password (kept hashed, or as typed by 1.46
+ * and before until main.c has hashed it). */
+static bool pass_matches(const char *given)
+{
+    uint8_t salt[WEB_AUTH_SALT_LEN], want[WEB_AUTH_HASH_LEN], got[WEB_AUTH_HASH_LEN], sha[32];
+    if (!web_auth_pass_parse(s_web_pass, salt, want)) {
+        return web_auth_secret_equal(given, s_web_pass);
+    }
+    mbedtls_sha256((const unsigned char *)given, strlen(given), sha, 0);
+    if (s_pass_ok && web_auth_bytes_equal(sha, s_pass_ok_sha, sizeof(sha))) {
+        return true;
+    }
+    if (!pass_derive(given, salt, got) || !web_auth_bytes_equal(got, want, sizeof(got))) {
+        return false;
+    }
+    memcpy(s_pass_ok_sha, sha, sizeof(sha));
+    s_pass_ok = true;
+    return true;
+}
+
 /* Check a password given, at most one a second from each client (see
  * web_auth_pace_may_try), so one guessing doesn't keep the owner out. */
 static auth_t try_password(httpd_req_t *req, const char *given, const char *what)
@@ -900,7 +952,7 @@ static auth_t try_password(httpd_req_t *req, const char *given, const char *what
     if (!web_auth_pace_may_try(&s_pace, addr, now)) {
         return AUTH_WAIT;
     }
-    if (web_auth_secret_equal(given, s_web_pass)) {
+    if (pass_matches(given)) {
         return AUTH_OK;
     }
     ESP_LOGW(TAG, "Wrong password (%s)", what);
@@ -1489,7 +1541,13 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
     if (form_field(body, "webpassoff", val, sizeof(val))) {
         cfg->web_pass[0] = '\0';
     } else if (form_field(body, "webpass", pass, sizeof(pass)) && pass[0] != '\0') {
-        snprintf(cfg->web_pass, sizeof(cfg->web_pass), "%s", pass);
+        /* Kept hashed; if that can't be made, the old one stays. */
+        char kept[sizeof(cfg->web_pass)];
+        if (wifi_provision_pass_keep(pass, kept, sizeof(kept))) {
+            snprintf(cfg->web_pass, sizeof(cfg->web_pass), "%s", kept);
+        } else {
+            ESP_LOGE(TAG, "Couldn't hash the setup password; the old one kept");
+        }
     }
     char theme[4];
     if (form_field(body, "theme", theme, sizeof(theme))) {
@@ -2223,7 +2281,7 @@ static void start_web_server(void)
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     /* The POST body and the app_config_t are on the heap (see h_save). */
-    config.stack_size = 6144;
+    config.stack_size = 7168; /* 1.9 KB left at worst in 1.46; 1.47 adds PBKDF2 */
     /* The stack stays in internal RAM (the default task_caps): the update
      * and restore handlers call the OTA functions, which memory-map flash
      * and assert on a PSRAM stack (see main.c, yr_weather). */

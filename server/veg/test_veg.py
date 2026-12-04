@@ -4,8 +4,11 @@ Pillow is:
     docker exec -w /app multidisplay-veg python -m unittest -v test_veg
 """
 
+import base64
+import hashlib
 import io
 import math
+import secrets
 import json
 import threading
 import time
@@ -14,6 +17,8 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from PIL import Image
 
 import veg
@@ -300,9 +305,180 @@ class Http(unittest.TestCase):
         veg.Data.situations_at = 0
         self.assertEqual(self.get("helse")[0], 503)
 
+    def get_signed(self, path, key=None, **kw):
+        key = key or ec.generate_private_key(ec.SECP256R1())
+        req = urllib.request.Request(self.base + path, headers=sign_headers(key, path, **kw))
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
     def test_sizes_refused(self):
         self.assertEqual(self.get("bilde?id=c1&w=300&h=200")[0], 400)
-        self.assertEqual(self.get("bilde?id=nope&w=448&h=336")[0], 400)
+        self.assertEqual(self.get_signed("bilde?id=nope&w=448&h=336")[0], 400)
+
+    def test_signatures(self):
+        # varsom/ without its warnings fetched: 503 once past the signature.
+        V = "varsom?lat=59.9&lon=10.7"
+        veg.Varsom.at = 0
+        with mock.patch.object(veg, "UNSIGNED_UNTIL", ""):
+            # The screen's asks need a signature; the setup page's don't.
+            self.assertEqual(self.get("sted?lat=59.9&lon=10.7")[0], 401)
+            self.assertEqual(self.get("varsom?lat=59.9&lon=10.7")[0], 401)
+            self.assertEqual(self.get("bilde?id=c1&w=448&h=336")[0], 401)
+            self.assertNotEqual(self.get("kameraer?lat=59.9&lon=10.7")[0], 401)
+            self.assertEqual(self.get("bilde?id=nope&w=224&h=168")[0], 400)
+            self.assertEqual(self.get_signed(V)[0], 503)
+            # Signed for another path, at another time, or for deling/.
+            key = ec.generate_private_key(ec.SECP256R1())
+            self.assertEqual(self.get_signed(V, key, signed_path="sted?lat=59.9&lon=10.8")[0], 401)
+            self.assertEqual(self.get_signed(V, key, t=int(time.time()) - 700)[0], 401)
+            self.assertEqual(self.get_signed(V, key, domain="vaertavla-deling-1")[0], 401)
+            # A nonce once only.
+            self.assertEqual(self.get_signed(V, key, nonce="00112233445566778899")[0], 503)
+            self.assertEqual(self.get_signed(V, key, nonce="00112233445566778899")[0], 409)
+        with mock.patch.object(veg, "UNSIGNED_UNTIL", "2999-01-01"):
+            self.assertEqual(self.get(V)[0], 503)  # not signed: still answered
+            key = ec.generate_private_key(ec.SECP256R1())
+            self.assertEqual(self.get_signed(V, key, t=int(time.time()) - 700)[0], 401)
+
+    def test_unsigned_until(self):
+        with mock.patch.object(veg, "UNSIGNED_UNTIL", "2027-01-15"):
+            self.assertTrue(veg.unsigned_allowed("2027-01-15"))
+            self.assertFalse(veg.unsigned_allowed("2027-01-16"))
+        with mock.patch.object(veg, "UNSIGNED_UNTIL", "snart"):
+            self.assertFalse(veg.unsigned_allowed("2000-01-01"))
+
+
+def sign_headers(key, path, t=None, nonce=None, signed_path=None, domain="vaertavla-veg-1"):
+    t = int(time.time()) if t is None else t
+    nonce = nonce or secrets.token_hex(16)
+    text = f"{domain}\nGET\n{signed_path or path}\n{t}\n{nonce}\n{hashlib.sha256(b'').hexdigest()}".encode()
+    der = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return {"X-Skjerm-Nokkel": base64.b64encode(der).decode(), "X-Skjerm-Tid": str(t), "X-Skjerm-Nonce": nonce,
+            "X-Skjerm-Signatur": base64.b64encode(key.sign(text, ec.ECDSA(hashes.SHA256()))).decode()}
+
+
+FLOOD = [  # as NVE's Warning/1/... (cut down)
+    {"ActivityLevel": "2", "DangerTypeName": "Flomfare", "MunicipalityCsvString": "5501;5503;",
+     "ValidFrom": "2026-12-04T07:00:00", "ValidTo": "2026-12-05T06:59:00", "Area": "Troms og deler av Nordland"},
+    {"ActivityLevel": "2", "DangerTypeName": "Flomfare", "MunicipalityCsvString": "5501;5503;",
+     "ValidFrom": "2026-12-05T07:00:00", "ValidTo": "2026-12-06T06:59:00", "Area": "Troms og deler av Nordland"},
+    {"ActivityLevel": "1", "MunicipalityCsvString": "0301;", "ValidFrom": "2026-12-04T07:00:00",
+     "ValidTo": "2026-12-05T06:59:00", "Area": "Oslo"},
+    {"ActivityLevel": "3", "MunicipalityCsvString": "", "ValidFrom": "2026-12-04T07:00:00",
+     "ValidTo": "2026-12-05T06:59:00", "Area": "Ingen"},
+    "not a warning",
+]
+SLIDE = [
+    {"ActivityLevel": "3", "MunicipalityCsvString": "5501;", "ValidFrom": "2026-12-04T07:00:00",
+     "ValidTo": "2026-12-05T06:59:00", "Area": "deler av Nordland og Troms\u0007"},
+]
+SNOW = [
+    {"RegionName": "Tromsø", "DangerLevel": "3", "ValidFrom": "2026-12-04T00:00:00", "ValidTo": "2026-12-04T23:59:59"},
+    {"RegionName": "Tromsø", "DangerLevel": "3", "ValidFrom": "2026-12-05T00:00:00", "ValidTo": "2026-12-05T23:59:59"},
+    {"RegionName": "Tromsø", "DangerLevel": "2", "ValidFrom": "2026-12-06T00:00:00", "ValidTo": "2026-12-06T23:59:59"},
+]
+
+
+class VarsomTest(unittest.TestCase):
+    def setUp(self):
+        veg.Varsom.kommune.clear()
+        veg.Varsom.avalanche.clear()
+
+    def test_parse(self):
+        got = veg.parse_varsom(FLOOD, "flom", "Flomfare")
+        self.assertEqual(len(got), 2)  # green, and none of the municipalities, left out
+        self.assertEqual(got[0]["farge"], 1)
+        self.assertEqual(got[0]["kommuner"], {"5501", "5503"})
+        joined = veg.join_days(got)
+        self.assertEqual(len(joined), 1)  # the two days as one
+        self.assertEqual(joined[0]["til"] - joined[0]["fra"], 2 * 86400 - 60)
+        slide = veg.parse_varsom(SLIDE, "jordskred", "Jordskredfare")
+        self.assertEqual(slide[0]["farge"], 2)
+        self.assertNotIn("\u0007", slide[0]["omrade"])
+        self.assertEqual(veg.nve_level("4"), 3)
+        self.assertEqual(veg.nve_level("5"), 3)
+        self.assertEqual(veg.nve_level(None), 0)
+
+    def test_avalanche(self):
+        got = veg.parse_avalanche(SNOW)
+        self.assertEqual(len(got), 1)  # level 2 left out, the two days of 3 joined
+        self.assertEqual(got[0]["farge"], 2)
+        self.assertEqual(got[0]["navn"], "Snøskredfare")
+        self.assertEqual(got[0]["til"] - got[0]["fra"], 2 * 86400)
+        self.assertEqual(veg.parse_avalanche([{"DangerLevel": "5", "ValidFrom": "2026-12-04T00:00:00",
+                                               "ValidTo": "2026-12-04T23:59:59"}])[0]["farge"], 3)
+        self.assertEqual(veg.parse_avalanche({"Message": "error"}), [])
+
+    def test_answer(self):
+        now = veg.when("2026-12-04T12:00:00")
+        replies = {"flood": FLOOD, "landslide": SLIDE}
+
+        def fake(url, timeout=30):
+            if "kommuneinfo" in url:
+                return {"kommunenummer": "5501"}
+            if "avalanche" in url:
+                return SNOW
+            return replies["flood" if "/flood/" in url else "landslide"]
+
+        with mock.patch.object(veg, "nve_get", side_effect=fake) as got:
+            veg.fetch_varsom(now)
+            code, reply = veg.varsom_answer(69.65, 18.96, now)
+            self.assertEqual(code, 200)
+            kinds = [w["type"] for w in reply["varsler"]]
+            self.assertEqual([w["farge"] for w in reply["varsler"]], [2, 2, 1])  # the worst first
+            self.assertEqual(sorted(kinds), ["flom", "jordskred", "snoskred"])
+            self.assertNotIn("kommuner", reply["varsler"][0])
+            n = got.call_count
+            veg.varsom_answer(69.65, 18.96, now + 60)  # the place's municipality and avalanche kept
+            self.assertEqual(got.call_count, n)
+            # The day over: what ended is gone.
+            later = veg.when("2026-12-05T08:00:00")
+            veg.fetch_varsom(later)
+            code, reply = veg.varsom_answer(69.65, 18.96, later)
+            self.assertEqual(sorted(w["type"] for w in reply["varsler"]), ["flom", "snoskred"])
+            # Stale (NVE failing for hours): not answered.
+            self.assertEqual(veg.varsom_answer(69.65, 18.96, later + veg.VARSOM_STALE_S + 1)[0], 503)
+
+    def test_at_sea(self):
+        now = veg.when("2026-12-04T12:00:00")
+
+        def fake(url, timeout=30):
+            if "kommuneinfo" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            if "avalanche" in url:
+                raise urllib.error.URLError("down")
+            return FLOOD
+        with mock.patch.object(veg, "nve_get", side_effect=fake):
+            veg.fetch_varsom(now)
+            code, reply = veg.varsom_answer(58.0, 3.0, now)
+            self.assertEqual(code, 200)
+            self.assertEqual(reply["varsler"], [])
+            self.assertTrue(reply["uten_snoskred"])
+
+    def test_avalanche_kept_while_nve_down(self):
+        now = veg.when("2026-12-04T12:00:00")
+        down = [False]
+
+        def fake(url, timeout=30):
+            if "kommuneinfo" in url:
+                return {"kommunenummer": "5501"}
+            if "avalanche" in url:
+                if down[0]:
+                    raise urllib.error.URLError("down")
+                return SNOW
+            return []
+        with mock.patch.object(veg, "nve_get", side_effect=fake):
+            veg.fetch_varsom(now)
+            self.assertEqual(len(veg.varsom_answer(69.65, 18.96, now)[1]["varsler"]), 1)
+            down[0] = True
+            later = now + veg.AVALANCHE_S + 60
+            veg.fetch_varsom(later)
+            code, reply = veg.varsom_answer(69.65, 18.96, later)
+            self.assertEqual(len(reply["varsler"]), 1)  # the one had, not none
+            self.assertNotIn("uten_snoskred", reply)
 
 
 if __name__ == "__main__":

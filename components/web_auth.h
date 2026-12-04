@@ -15,6 +15,26 @@
  * differ, nor on `a`'s length (the one given; `b` is the secret). */
 bool web_auth_secret_equal(const char *a, const char *b);
 
+/* The setup password is kept as "$p1$<salt>$<hash>": a salt of
+ * WEB_AUTH_SALT_LEN random bytes and the PBKDF2-HMAC-SHA256 of the password
+ * (WEB_AUTH_PASS_ITER rounds, WEB_AUTH_HASH_LEN bytes), both in hex - 61
+ * characters, within app_config_t.web_pass. Saved by 1.46 and before, it is
+ * the password itself, until main.c hashes it at start. */
+#define WEB_AUTH_SALT_LEN   8
+#define WEB_AUTH_HASH_LEN   20
+#define WEB_AUTH_PASS_ITER  10000
+#define WEB_AUTH_STORED_LEN (4 + 2 * WEB_AUTH_SALT_LEN + 1 + 2 * WEB_AUTH_HASH_LEN) /* without the NUL */
+
+/* A kept password's salt and hash; false if `stored` isn't one (a password
+ * saved as typed, or nothing). */
+bool web_auth_pass_parse(const char *stored, uint8_t salt[WEB_AUTH_SALT_LEN], uint8_t hash[WEB_AUTH_HASH_LEN]);
+
+/* The kept form of a salt and hash, into out (WEB_AUTH_STORED_LEN + 1). */
+void web_auth_pass_format(const uint8_t salt[WEB_AUTH_SALT_LEN], const uint8_t hash[WEB_AUTH_HASH_LEN], char *out);
+
+/* n bytes equal, in a time that doesn't depend on where they differ. */
+bool web_auth_bytes_equal(const uint8_t *a, const uint8_t *b, size_t n);
+
 /* Whether a request's Host (with or without a port) names this display: its
  * IP `ip`, the setup portal's `portal_ip`, or its name `name` alone or as
  * name.local, .lan, .home, .home.arpa or .localdomain (what routers and

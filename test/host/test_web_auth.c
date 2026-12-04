@@ -121,4 +121,38 @@ void test_web_auth(void)
         n12 += pace.addr[i] == 12 && pace.at_us[i] != 0;
     }
     CHECK_INT(n12, 1);
+
+    /* The kept password: made and read back; the password as typed (1.46
+     * and before), cut, upper-case or with a wrong mark isn't one. */
+    const uint8_t salt[WEB_AUTH_SALT_LEN] = { 0, 1, 2, 0xab, 0xcd, 0xef, 0x10, 0xff };
+    uint8_t hash[WEB_AUTH_HASH_LEN], s2[WEB_AUTH_SALT_LEN], h2[WEB_AUTH_HASH_LEN];
+    for (int i = 0; i < WEB_AUTH_HASH_LEN; i++) {
+        hash[i] = (uint8_t)(i * 13 + 7);
+    }
+    char kept[WEB_AUTH_STORED_LEN + 1];
+    web_auth_pass_format(salt, hash, kept);
+    CHECK_INT(strlen(kept), WEB_AUTH_STORED_LEN);
+    CHECK(WEB_AUTH_STORED_LEN < 65); /* APP_CONFIG_PASS_MAX */
+    CHECK(strncmp(kept, "$p1$000102abcdef10ff$0714", 25) == 0);
+    CHECK(web_auth_pass_parse(kept, s2, h2));
+    CHECK(memcmp(s2, salt, sizeof(salt)) == 0 && memcmp(h2, hash, sizeof(hash)) == 0);
+    CHECK(!web_auth_pass_parse("hemmelig", s2, h2));
+    CHECK(!web_auth_pass_parse("", s2, h2));
+    CHECK(!web_auth_pass_parse(NULL, s2, h2));
+    char bad[sizeof(kept)];
+    snprintf(bad, sizeof(bad), "%s", kept);
+    bad[WEB_AUTH_STORED_LEN - 1] = '\0';
+    CHECK(!web_auth_pass_parse(bad, s2, h2)); /* cut */
+    snprintf(bad, sizeof(bad), "%s", kept);
+    bad[10] = 'A';
+    CHECK(!web_auth_pass_parse(bad, s2, h2)); /* upper case */
+    snprintf(bad, sizeof(bad), "%s", kept);
+    bad[4 + 2 * WEB_AUTH_SALT_LEN] = 'x';
+    CHECK(!web_auth_pass_parse(bad, s2, h2));
+    snprintf(bad, sizeof(bad), "%s", kept);
+    bad[2] = '2';
+    CHECK(!web_auth_pass_parse(bad, s2, h2));
+    CHECK(web_auth_bytes_equal(hash, h2, sizeof(hash)));
+    h2[WEB_AUTH_HASH_LEN - 1] ^= 1;
+    CHECK(!web_auth_bytes_equal(hash, h2, sizeof(hash)));
 }

@@ -17,7 +17,10 @@
 #include "esp_log.h"
 
 #include "app.h"
+#include "clock.h"
 #include "diag.h"
+#include "display_key.h"
+#include "share_util.h"
 #include "sun.h"
 #include "draw.h"
 #include "aurora_client.h"
@@ -45,6 +48,13 @@ static const char *TAG = "weather";
  * than the forecast - polled on its own, slower, independent cadence so one
  * data source's staleness never forces a refetch of the other. */
 #define ALERT_REFRESH_INTERVAL_MS (10 * 60 * 1000)
+/* NVE's warnings (flood, landslide, avalanche), through the update site's
+ * veg/ service, which asks NVE every 15 minutes; a failed ask is tried
+ * again after NVE_FAIL_RETRY_MS. */
+#define NVE_REFRESH_INTERVAL_MS (15 * 60 * 1000)
+#define NVE_FAIL_RETRY_MS (10 * 60 * 1000)
+#define NVE_JSON_MAX 4096
+#define NVE_TIMEOUT_MS 15000
 /* Yr's aurora forecast follows NOAA's Kp forecast, a few times a day. */
 #define AURORA_REFRESH_INTERVAL_MS (60 * 60 * 1000)
 /* A failed one sooner, so one failure at start-up doesn't leave the
@@ -211,11 +221,16 @@ static int s_nc_loc = -1;
 static bool s_nc_held; /* s_nowcast holds a parsed nowcast for s_nc_loc */
 static time_t s_fc_when[APP_CONFIG_MAX_LOCATIONS]; /* wall clock of that refresh, 0 if not synced */
 
-/* Per-location severe weather alerts (PSRAM), same shape as the forecast
- * cache above and refreshed on its own cadence (see ALERT_REFRESH_INTERVAL_MS). */
+/* Per-location severe weather alerts (PSRAM): MET's and NVE's together,
+ * as shown (adapter lock). Each source is kept as fetched (the weather
+ * task's) and refreshed on its own cadence (ALERT_REFRESH_INTERVAL_MS,
+ * NVE_REFRESH_INTERVAL_MS); a fresh one of either is merged with the
+ * other into s_alert_cache (met_alerts_merge). */
 static met_alerts_t *s_alert_cache[APP_CONFIG_MAX_LOCATIONS];
 static bool s_alert_valid[APP_CONFIG_MAX_LOCATIONS];
-static TickType_t s_alert_tk[APP_CONFIG_MAX_LOCATIONS];
+static met_alerts_t *s_met_alerts[APP_CONFIG_MAX_LOCATIONS], *s_nve_alerts[APP_CONFIG_MAX_LOCATIONS];
+static bool s_met_valid[APP_CONFIG_MAX_LOCATIONS], s_nve_valid[APP_CONFIG_MAX_LOCATIONS];
+static TickType_t s_alert_tk[APP_CONFIG_MAX_LOCATIONS], s_nve_tk[APP_CONFIG_MAX_LOCATIONS];
 
 /* Per-location aurora forecasts (PSRAM), for the weather screen only: the
  * hours with a good chance of seeing it are marked on the chart (see
@@ -1750,8 +1765,11 @@ void weather_init(void)
         if (g_cfg->show[i] & (APP_SHOW_WEATHER | APP_SHOW_WEEK)) {
             s_fc_cache[i] = heap_caps_malloc(sizeof(yr_forecast_t), MALLOC_CAP_SPIRAM);
             s_alert_cache[i] = heap_caps_malloc(sizeof(met_alerts_t), MALLOC_CAP_SPIRAM);
+            s_met_alerts[i] = heap_caps_calloc(1, sizeof(met_alerts_t), MALLOC_CAP_SPIRAM);
+            s_nve_alerts[i] = heap_caps_calloc(1, sizeof(met_alerts_t), MALLOC_CAP_SPIRAM);
             s_wx_shown[i] = heap_caps_malloc(sizeof(yr_forecast_t), MALLOC_CAP_SPIRAM);
-            assert(s_fc_cache[i] != NULL && s_alert_cache[i] != NULL && s_wx_shown[i] != NULL);
+            assert(s_fc_cache[i] != NULL && s_alert_cache[i] != NULL && s_met_alerts[i] != NULL &&
+                   s_nve_alerts[i] != NULL && s_wx_shown[i] != NULL);
         }
         if (g_cfg->show[i] & APP_SHOW_WEATHER) {
             s_aurora_cache[i] = heap_caps_malloc(sizeof(aurora_t), MALLOC_CAP_SPIRAM);
@@ -2010,6 +2028,33 @@ void overview_enter(void)
     lv_label_set_text(g_status_label, overview_loading() ? "Henter oversikt..." : "");
 }
 
+/* Location i's MET and NVE alerts merged into what is shown (weather
+ * task). */
+static void alerts_merge(int i)
+{
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        met_alerts_merge(s_met_valid[i] ? s_met_alerts[i] : NULL, s_nve_valid[i] ? s_nve_alerts[i] : NULL,
+                         s_alert_cache[i]);
+        s_alert_valid[i] = s_alert_cache[i]->valid;
+        esp_lv_adapter_unlock();
+    }
+}
+
+/* NVE's warnings for (lat, lon) from the veg/ service at `base`, asked
+ * signed (server/veg/veg.py), into *out. */
+static esp_err_t nve_fetch(const char *base, double lat, double lon, met_alerts_t *out)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "varsom?lat=%.4f&lon=%.4f", lat, lon);
+    http_buf_t b = { .max = NVE_JSON_MAX };
+    esp_err_t err = display_key_get(SIGNED_FOR_VEG, base, path, NVE_TIMEOUT_MS, &b, TAG);
+    if (err == ESP_OK && (b.buf == NULL || !met_alerts_parse_varsom(b.buf, out))) {
+        err = ESP_ERR_INVALID_RESPONSE;
+    }
+    http_buf_free(&b);
+    return err;
+}
+
 /* Refresh any stale or missing location forecast and alerts, of locations
  * k0 .. k1 - 1 counted on from the selected one (0 is it): the weather
  * screen asks for its own first and draws it before the rest, which keep
@@ -2033,14 +2078,19 @@ static void refresh_caches(bool overview, int sel, bool refetch_sel, int for_vie
         }
         bool stale = !s_fc_valid[i] || (i == sel && refetch_sel) ||
                      (now_tk - s_fc_tk[i]) >= pdMS_TO_TICKS(WEATHER_REFRESH_INTERVAL_MS);
-        bool alert_stale = !s_alert_valid[i] ||
+        bool alert_stale = !s_met_valid[i] ||
                            (now_tk - s_alert_tk[i]) >= pdMS_TO_TICKS(ALERT_REFRESH_INTERVAL_MS);
-        if (!stale && !alert_stale) {
-            continue;
-        }
-
         double lat = atof(g_cfg->locations[i].lat);
         double lon = atof(g_cfg->locations[i].lon);
+        char veg_base[APP_CONFIG_OTA_URL_MAX + 8];
+        app_config_road_url(g_cfg->ota_url, veg_base, sizeof(veg_base));
+        /* NVE warns for Norway (and Svalbard's avalanches) only. */
+        const bool in_norway = lat >= 57.5 && lat <= 81.5 && lon >= 3.0 && lon <= 35.0;
+        const bool nve_stale = veg_base[0] != '\0' && clock_is_set() && in_norway &&
+                               (s_nve_tk[i] == 0 || (now_tk - s_nve_tk[i]) >= pdMS_TO_TICKS(NVE_REFRESH_INTERVAL_MS));
+        if (!stale && !alert_stale && !nve_stale) {
+            continue;
+        }
 
         if (stale) {
             if (!s_fc_valid[i]) {
@@ -2083,7 +2133,7 @@ static void refresh_caches(bool overview, int sel, bool refetch_sel, int for_vie
         }
 
         if (alert_stale) {
-            if (!s_alert_valid[i]) {
+            if (!s_met_valid[i]) {
                 memset(&s_alert_http[i], 0, sizeof(s_alert_http[i]));
             }
             esp_err_t err = met_alerts_client_fetch(lat, lon, s_alert_scratch, &s_alert_http[i]);
@@ -2094,18 +2144,36 @@ static void refresh_caches(bool overview, int sel, bool refetch_sel, int for_vie
             }
             if (err == HTTP_NOT_MODIFIED) {
                 s_alert_tk[i] = now_tk;
-            } else if (err == ESP_OK && s_alert_scratch->valid &&
-                esp_lv_adapter_lock(-1) == ESP_OK) {
-                *s_alert_cache[i] = *s_alert_scratch;
-                s_alert_valid[i] = true;
+            } else if (err == ESP_OK && s_alert_scratch->valid) {
+                *s_met_alerts[i] = *s_alert_scratch;
+                s_met_valid[i] = true;
                 s_alert_tk[i] = now_tk;
-                esp_lv_adapter_unlock();
+                alerts_merge(i);
                 if (s_alert_scratch->count > 0) {
                     ESP_LOGI(TAG, "Alerts[%d] %s: %d active", i, g_cfg->locations[i].name,
                              s_alert_scratch->count);
                 }
             } else {
                 ESP_LOGW(TAG, "Alerts[%d] %s failed; keeping previous", i, g_cfg->locations[i].name);
+            }
+        }
+
+        if (nve_stale) {
+            const esp_err_t err = nve_fetch(veg_base, lat, lon, s_alert_scratch);
+            if (err == ESP_OK) {
+                *s_nve_alerts[i] = *s_alert_scratch;
+                s_nve_valid[i] = true;
+                s_nve_tk[i] = now_tk;
+                alerts_merge(i);
+                if (s_alert_scratch->count > 0) {
+                    ESP_LOGI(TAG, "NVE[%d] %s: %d active", i, g_cfg->locations[i].name, s_alert_scratch->count);
+                }
+            } else {
+                /* Kept as it was; tried again after a while. */
+                ESP_LOGW(TAG, "NVE[%d] %s failed (%s); keeping previous", i, g_cfg->locations[i].name,
+                         esp_err_to_name(err));
+                s_nve_tk[i] = now_tk - pdMS_TO_TICKS(NVE_REFRESH_INTERVAL_MS - NVE_FAIL_RETRY_MS);
+                s_nve_tk[i] = s_nve_tk[i] ? s_nve_tk[i] : 1;
             }
         }
 

@@ -352,11 +352,11 @@ with all seven screen types on all five locations and one full rotation
 - [ ] **52. Screenshots hold the display for up to 20 s.** Taps and the
   rotation wait while a slow client downloads. Acceptable for a debugging
   tool; a shorter cap (e.g. 8 s) would bound it.
-- [ ] **53. The setup password is stored in plain text.** It is kept as
+- [x] **53. The setup password is stored in plain text.** It is kept as
   typed in NVS, readable by anyone with the board and a USB cable. A salted
   hash (PBKDF2 or similar) would do, as the display only compares it; the
   login cookie is already derived from it, so it needs a one-time migration
-  of the saved setting.
+  of the saved setting. *Done in 1.47.0: kept as `$p1$<salt>$<hash>` (PBKDF2-HMAC-SHA256, 10,000 rounds, 8-byte salt, 20-byte hash); one saved as typed is hashed at the first start, and the hash of the password last given right is kept in RAM so HTTP Basic isn't slowed down per request. Going back to 1.46 then needs BOOT held at power-on.*
 
 ## Fifth review: the whole codebase (October 2026, 1.9.0)
 
@@ -1367,9 +1367,9 @@ what is left:
   lock ever failed right after they were allocated.
   *Done in 1.38.1: `s_queue_total` removed, the size counted in 64 bits,
   and the buffers freed if the lock fails (taken again on the next poll).*
-- [ ] **176. Run the static analysis again** before the next release with
+- [x] **176. Run the static analysis again** before the next release with
   many changes, or by May 2027 at the latest (as 165), semgrep included if
-  the services or scripts have changed.
+  the services or scripts have changed. *Done in 1.47.0 (December 2026): see docs/reviews/static-analysis.md, "Second run". One latent bug fixed (234); the rest as before. Next run before a release with many changes, or by June 2027.*
 
 ## Sharing pictures (November 2026, 1.39.0)
 
@@ -1437,10 +1437,10 @@ Review of the nickname change and the service, for security and speed
   shows both with their keys, the /bilder page only the nickname. Only
   between approved displays, so left unless it happens.
   *Done: a nickname an approved display has (compared without case, spaces and look-alike forms) isn't taken from another - the site keeps the old one and answers `opptatt`, which the /bilder page says; approving a display clears one that collides (tested).*
-- [ ] **186. A key not approved can make the site write.** Every meg with
+- [x] **186. A key not approved can make the site write.** Every meg with
   another name or nickname rewrites skjermer.json, also for keys waiting or
   rejected (nginx's 60 a minute is the only limit). Keep the name of a key
-  that isn't approved as first sent, or limit the changes.
+  that isn't approved as first sent, or limit the changes. *Done in 1.47.0: a waiting display may change its name and nickname at most every 10 minutes (RENAME_S), a rejected one not at all; an approved one as before.*
 - [ ] **187. Comparing lists is quadratic.** sync_pictures compares the
   site's ids with the card's one by one (3,000 x 1,000 at the caps, twice
   with the hidden ones) and /bilder.json the card's with DELT.TXT's
@@ -1484,13 +1484,13 @@ Review of the nickname change and the service, for security and speed
   it is close by. The DATEX record also has the road's line
   (`gmlLineString`, UTM 33): the distance to the nearest point on it would
   be right, at the cost of converting the coordinates on the Pi.
-- [ ] **191. Message texts are cut after two lines without "..".**
+- [x] **191. Message texts are cut after two lines without "..".**
   `draw_text_wrap` stops at the last line that fits; a sign that more was
-  left out would help.
-- [ ] **192. Anyone can ask the veg/ service through the tunnel.** The data
+  left out would help. *Done in 1.47.0: `draw_text_wrap` ends the last line in ".." when more was left out (also for departure notices and playlist names).*
+- [x] **192. Anyone can ask the veg/ service through the tunnel.** The data
   is open (NLOD) and nginx limits each sender to 30 requests a minute, but
   the pictures are made and fetched from Vegvesen on demand. If it is
-  misused, require the display's signature as deling/ does.
+  misused, require the display's signature as deling/ does. *Done in 1.47.0: `sted`, `varsom` and the screen's 448x336 picture need the display's signature (`vaertavla-veg-1`, any key, each nonce once); the setup page's kameraer, reiseruter and 224x168 picture stay open, as the browser asks for them. Unsigned asks are answered till VEG_UNSIGNED_UNTIL (default 2027-01-15) for displays not yet on 1.47.*
 
 ## Alarms (1.43.0)
 
@@ -1504,9 +1504,9 @@ Review of the nickname change and the service, for security and speed
   favourites and Spotify playlists, which the Sonos screen can start,
   would need their address kept with the alarm (a favourite's metadata is
   up to 1 KB).
-- [ ] **195. An alarm that fails gives up silently after five minutes.**
+- [x] **195. An alarm that fails gives up silently after five minutes.**
   The log says so, but nothing on the screen or the page; a note on the
-  alarm screen ("Alarmen 06:30 fikk ikke startet") would show it.
+  alarm screen ("Alarmen 06:30 fikk ikke startet") would show it. *Done in 1.47.0: the card says "Startet ikke 06:30: <why>" in red for 12 hours (or till it rings or a Test works), and the display lights on the alarm screen.*
 
 ### Review fixes (1.43.2)
 
@@ -1570,10 +1570,10 @@ Review of the nickname change and the service, for security and speed
   container).
 - [x] **221. A code review before each release** is on the checklist in
   `docs/lessons-learned.md`.
-- [ ] **222. The ring panel stays up when the alarm is stopped in the Sonos
+- [x] **222. The ring panel stays up when the alarm is stopped in the Sonos
   app.** It goes after an hour, or at a tap on Stopp (which then stops
   nothing), or at a tap beside the buttons. The alarm screen's poll could
-  ask the room whether it still plays.
+  ask the room whether it still plays. *Done in 1.47.0: while the panel is up, the alarm screen's poll (every 30 s) asks the room; stopped or paused, the panel goes.*
 - [x] **223. A display flashed from the build has the update site's LAN
   address as its default** (`CONFIG_MULTIDISPLAY_OTA_DEFAULT_URL`,
   `http://192.168.0.119:8070/`). One given away updates only once its new
@@ -1610,3 +1610,34 @@ Review of the nickname change and the service, for security and speed
 - [x] **233. Choosing the travel-time routes** on the traffic screen: up
   to four per location under *Reisetider* on the setup page (the veg
   service's `reiseruter`, measured routes only), else the nearest.
+
+## NVE's warnings, signed veg/ asks and the backlog (1.47.0)
+
+- [x] **234. A failed owner lookup could keep a garbage role.** In
+  `adsb_owners_fill`, `role` was left unset if the lookup failed with
+  ESP_ERR_INVALID_RESPONSE before reading the page (clang's analyser, the
+  second static-analysis run); now none.
+- [x] **235. NVE's warnings on the weather screen,** beside MET's: flood
+  and landslide for the location's municipality, avalanche for its region
+  from danger level 3, through the veg service's `/veg/varsom`.
+- [ ] **236. Rubbish collection days.** Many municipalities publish them
+  (some through open APIs, others only on their own pages); a line on the
+  overview or the calendar on the day before.
+- [ ] **237. Avalanche warnings for homes in town.** A location's
+  avalanche region covers the mountains around it, so a town in it gets
+  "Snøskredfare" from level 3 though no slope near the house may slide. If
+  that is more noise than help, a per-location tick could leave them out.
+- [ ] **238. Turn off unsigned veg/ asks.** Once the displays seen on the
+  sharing admin page all run 1.47 or later (the veg log says "unsigned asks
+  from <sender> today" once a day per sender while some don't), set `VEG_UNSIGNED_UNTIL=` (empty)
+  in `server/.env` before the default date (2027-01-15) if wanted sooner.
+- [x] **239. The 1.47.0 review (before release):** a waiting display renamed
+  too soon was told 200 and never sent its new name (now `"senere": true`,
+  and it asks again next round); a moment's NVE avalanche outage dropped the
+  warning (the last one is used for up to 12 hours); `VEG_UNSIGNED_UNTIL=`
+  (empty) didn't turn unsigned asks off; NVE asked only for places in
+  Norway, a failure retried after 10 minutes; the ring panel goes when
+  stopped elsewhere only once the radio was seen playing; a failure note
+  follows its alarm when the list changes; `draw_text_wrap`'s ".." only when
+  the first lines fit its buffer. Logging browsers out once at the password's
+  hashing is accepted.

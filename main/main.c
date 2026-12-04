@@ -59,6 +59,7 @@
 #include "weather.h"
 #include "form_util.h"
 #include "http_util.h"
+#include "web_auth.h"
 #include "wifi_provision.h"
 #include "yr_client.h"
 #include "restart.h"
@@ -68,7 +69,7 @@
 
 static const char *TAG = "main";
 
-#define YR_TASK_STACK_SIZE 8192
+#define YR_TASK_STACK_SIZE 9216 /* 3.5 KB left at worst in 1.46; 1.47 signs veg/ asks here (~3.5 KB) */
 
 /* Restart once a day, at this local hour, purely as memory-pressure
  * housekeeping (a fresh boot resets any accumulated heap fragmentation).
@@ -1688,6 +1689,29 @@ static void lcd_init_task(void *arg)
     vTaskDelete(NULL);
 }
 
+/* A setup password saved as typed (1.46 and before) is kept hashed from
+ * now on (docs/improvements.md, 53). Going back to 1.46 then needs BOOT
+ * held at power-on to get in, and the password set again. */
+static void hash_setup_password(void)
+{
+    uint8_t salt[WEB_AUTH_SALT_LEN], hash[WEB_AUTH_HASH_LEN];
+    if (g_cfg->web_pass[0] == '\0' || web_auth_pass_parse(g_cfg->web_pass, salt, hash)) {
+        return;
+    }
+    char kept[sizeof(g_cfg->web_pass)];
+    if (!wifi_provision_pass_keep(g_cfg->web_pass, kept, sizeof(kept))) {
+        ESP_LOGE(TAG, "Couldn't hash the setup password");
+        return;
+    }
+    const esp_err_t err = app_config_save_web_pass(kept);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Couldn't save the hashed setup password: %s", esp_err_to_name(err));
+        return;
+    }
+    snprintf(g_cfg->web_pass, sizeof(g_cfg->web_pass), "%s", kept);
+    ESP_LOGI(TAG, "The setup password is now kept hashed");
+}
+
 void app_main(void)
 {
     diag_init();
@@ -1714,6 +1738,7 @@ void app_main(void)
     g_cfg = heap_caps_calloc(1, sizeof(*g_cfg), MALLOC_CAP_SPIRAM);
     assert(g_cfg != NULL);
     app_config_load(g_cfg);
+    hash_setup_password();
     events_init();
     alarm_init();
     sd_card_init();

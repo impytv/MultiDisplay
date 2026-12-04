@@ -499,6 +499,10 @@ esp_err_t app_config_save_last_view(uint8_t view_index);
  */
 uint8_t app_config_load_last_view(void);
 
+/* Only the setup password (web_pass), as kept (wifi_provision_pass_keep):
+ * main.c hashes one saved as typed by 1.46 and before. */
+esp_err_t app_config_save_web_pass(const char *kept);
+
 /* Whether the screens were last built with the Christmas decorations (main/theme.c):
  * used at power-on, before the clock is set, so the season shows from the
  * start. 0 if never saved. */

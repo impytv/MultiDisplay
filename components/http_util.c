@@ -306,7 +306,7 @@ esp_err_t http_get_body(const char *url, const char *user_agent, int timeout_ms,
  * Content-Length says is coming. */
 static esp_err_t get_stream(const char *url, const char *user_agent, int timeout_ms, size_t max, bool verify,
                             bool (*chunk)(const char *data, size_t len, void *ctx), void *ctx, const char *tag,
-                            http_buf_t *reserve)
+                            http_buf_t *reserve, const char *const *headers)
 {
     const esp_http_client_config_t config = {
         .url = url,
@@ -319,6 +319,9 @@ static esp_err_t get_stream(const char *url, const char *user_agent, int timeout
         return ESP_FAIL;
     }
     esp_http_client_set_header(client, "User-Agent", user_agent);
+    for (int i = 0; headers != NULL && headers[i] != NULL && headers[i + 1] != NULL; i += 2) {
+        esp_http_client_set_header(client, headers[i], headers[i + 1]);
+    }
     char *piece = heap_caps_malloc(STREAM_PIECE, MALLOC_CAP_SPIRAM);
     esp_err_t err = piece ? ESP_OK : ESP_ERR_NO_MEM;
     int status = 0;
@@ -386,7 +389,7 @@ static esp_err_t get_stream(const char *url, const char *user_agent, int timeout
 esp_err_t http_get_stream(const char *url, const char *user_agent, int timeout_ms, size_t max, bool verify,
                           bool (*chunk)(const char *data, size_t len, void *ctx), void *ctx, const char *tag)
 {
-    return get_stream(url, user_agent, timeout_ms, max, verify, chunk, ctx, tag, NULL);
+    return get_stream(url, user_agent, timeout_ms, max, verify, chunk, ctx, tag, NULL, NULL);
 }
 
 typedef struct {
@@ -403,6 +406,12 @@ static bool buf_chunk(const char *data, size_t len, void *ctx)
 esp_err_t http_get_buf(const char *url, const char *user_agent, int timeout_ms, bool verify, http_buf_t *b,
                        const char *tag)
 {
+    return http_get_buf_hdrs(url, user_agent, timeout_ms, verify, b, tag, NULL);
+}
+
+esp_err_t http_get_buf_hdrs(const char *url, const char *user_agent, int timeout_ms, bool verify, http_buf_t *b,
+                            const char *tag, const char *const *headers)
+{
     buf_ctx_t c = { b, tag };
-    return get_stream(url, user_agent, timeout_ms, b->max, verify, buf_chunk, &c, tag, b);
+    return get_stream(url, user_agent, timeout_ms, b->max, verify, buf_chunk, &c, tag, b, headers);
 }

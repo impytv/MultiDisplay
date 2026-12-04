@@ -25,7 +25,8 @@ void draw_text_fit(lv_layer_t *layer, const char *txt, int x, int y, int w, lv_c
 void draw_text_shorten(const lv_font_t *font, const char *txt, int w, char *buf, size_t buf_len);
 /* Lines `txt` takes wrapped to `w` px (1..max_lines). */
 int draw_text_lines(const char *txt, int w, int max_lines);
-/* `txt` wrapped to `w` px over at most `lines` lines. */
+/* `txt` wrapped to `w` px over at most `lines` lines, the last ending in
+ * ".." when more was left out. */
 void draw_text_wrap(lv_layer_t *layer, const char *txt, int x, int y, int w, int lines, lv_color_t color);
 /* Width of `txt` in the body font. */
 int draw_text_w(const char *txt);

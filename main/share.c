@@ -111,24 +111,10 @@ static int ask(const char *method, const char *path, const uint8_t *body, size_t
     if ((size_t)snprintf(url, sizeof(url), "%s%s", base, path) >= sizeof(url)) {
         return -1;
     }
-    uint8_t rnd[16], sha[32], text_sha[32];
-    char nonce[33], when[24], text[480], key_b64[180], sig_b64[112];
-    esp_fill_random(rnd, sizeof(rnd));
-    for (int i = 0; i < 16; i++) {
-        snprintf(nonce + 2 * i, 3, "%02x", rnd[i]);
-    }
-    const int64_t now = (int64_t)time(NULL);
-    mbedtls_sha256(body ? body : (const uint8_t *)"", body ? body_len : 0, sha, 0);
-    const size_t n = share_signed_text(method, path, now, nonce, sha, text, sizeof(text));
-    if (n == 0) {
+    display_key_req_t sig;
+    if (!display_key_sign_request(SIGNED_FOR_DELING, method, path, body, body_len, &sig)) {
         return -1;
     }
-    mbedtls_sha256((const uint8_t *)text, n, text_sha, 0);
-    if (!display_key_sign(text_sha, key_b64, sizeof(key_b64), sig_b64, sizeof(sig_b64))) {
-        ESP_LOGE(TAG, "Couldn't sign");
-        return -1;
-    }
-    snprintf(when, sizeof(when), "%lld", (long long)now);
     const bool https = strncmp(url, "https://", 8) == 0;
     const esp_http_client_config_t cfg = {
         .url = url,
@@ -143,10 +129,10 @@ static int ask(const char *method, const char *path, const uint8_t *body, size_t
         return -1;
     }
     esp_http_client_set_header(c, "User-Agent", yr_client_user_agent());
-    esp_http_client_set_header(c, "X-Deling-Nokkel", key_b64);
-    esp_http_client_set_header(c, "X-Deling-Tid", when);
-    esp_http_client_set_header(c, "X-Deling-Nonce", nonce);
-    esp_http_client_set_header(c, "X-Deling-Signatur", sig_b64);
+    esp_http_client_set_header(c, "X-Deling-Nokkel", sig.key);
+    esp_http_client_set_header(c, "X-Deling-Tid", sig.when);
+    esp_http_client_set_header(c, "X-Deling-Nonce", sig.nonce);
+    esp_http_client_set_header(c, "X-Deling-Signatur", sig.sig);
     if (body) {
         esp_http_client_set_header(c, "Content-Type", "image/jpeg");
     }
@@ -352,7 +338,9 @@ static int sync_pictures(void)
         char me[300];
         me_path(me, sizeof(me));
         http_buf_t m = { .max = SHARE_ANSWER_MAX };
-        s_told = ask("GET", me, NULL, 0, &m) == 200;
+        /* "senere": renamed too soon while waiting for approval: again
+         * next round (server/deling/deling.py, RENAME_S). */
+        s_told = ask("GET", me, NULL, 0, &m) == 200 && m.buf != NULL && strstr(m.buf, "\"senere\"") == NULL;
         http_buf_free(&m);
     }
     if (!g_cfg->share_dl) {
@@ -550,7 +538,7 @@ static void job_status(job_t *j)
     me_path(path, sizeof(path));
     http_buf_t b = { .max = SHARE_ANSWER_MAX };
     int st = ask("GET", path, NULL, 0, &b);
-    s_told |= st == 200;
+    s_told |= st == 200 && b.buf != NULL && strstr(b.buf, "\"senere\"") == NULL;
     cJSON *me = st == 200 ? cJSON_Parse(b.buf) : NULL;
     const cJSON *status = cJSON_GetObjectItemCaseSensitive(me, "status");
     if (!cJSON_IsString(status)) {

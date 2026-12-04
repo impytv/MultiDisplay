@@ -64,4 +64,51 @@ void test_alerts(void)
     CHECK_INT(orange, 2);
     CHECK(!met_alerts_parse("{\"type\":\"FeatureCollection\"}", &a));
     CHECK(!met_alerts_parse("not json", &a));
+
+    /* NVE's, from veg/varsom: a colour out of range, or no name, left out. */
+    static met_alerts_t nve, met, all;
+    CHECK(met_alerts_parse_varsom(
+        "{\"varsler\":[{\"type\":\"snoskred\",\"navn\":\"Sn\u00f8skredfare\",\"omrade\":\"Troms\u00f8\","
+        "\"farge\":2,\"fra\":1796338800,\"til\":1796511600},"
+        "{\"type\":\"flom\",\"navn\":\"Flomfare\",\"omrade\":\"Troms og deler av Nordland\",\"farge\":1,"
+        "\"fra\":1796364000,\"til\":1796536740},"
+        "{\"navn\":\"x\",\"farge\":4},{\"farge\":3},{\"navn\":\"y\",\"farge\":\"3\"}],\"mer\":1}",
+        &nve));
+    CHECK(nve.valid);
+    CHECK_INT(nve.count, 2);
+    CHECK_INT(nve.more, 1);
+    CHECK_STR(nve.alerts[0].event_name, "Sn\xC3\xB8skredfare");
+    CHECK_STR(nve.alerts[0].area, "Troms\xC3\xB8");
+    CHECK_INT(nve.alerts[0].color, MET_ALERT_ORANGE);
+    CHECK_INT(nve.alerts[0].start, 1796338800);
+    CHECK_INT(nve.alerts[1].end, 1796536740);
+    CHECK(met_alerts_parse_varsom("{\"varsler\":[]}", &nve));
+    CHECK(nve.valid && nve.count == 0);
+    CHECK(!met_alerts_parse_varsom("{\"feil\":\"x\"}", &nve));
+    CHECK(!met_alerts_parse_varsom("<html>", &nve));
+
+    /* MET's and NVE's together: the worst four, the rest counted. */
+    CHECK(met_alerts_parse("{\"features\":["
+                           "{\"properties\":{\"riskMatrixColor\":\"Yellow\",\"eventAwarenessName\":\"m1\"}},"
+                           "{\"properties\":{\"riskMatrixColor\":\"Yellow\",\"eventAwarenessName\":\"m2\"}},"
+                           "{\"properties\":{\"riskMatrixColor\":\"Red\",\"eventAwarenessName\":\"m3\"}}]}",
+                           &met));
+    CHECK(met_alerts_parse_varsom("{\"varsler\":[{\"navn\":\"n1\",\"farge\":2},{\"navn\":\"n2\",\"farge\":2}]}", &nve));
+    met_alerts_merge(&met, &nve, &all);
+    CHECK(all.valid);
+    CHECK_INT(all.count, 4);
+    CHECK_INT(all.more, 1);
+    int r = 0, o = 0;
+    for (int i = 0; i < all.count; i++) {
+        r += all.alerts[i].color == MET_ALERT_RED;
+        o += all.alerts[i].color == MET_ALERT_ORANGE;
+    }
+    CHECK_INT(r, 1);
+    CHECK_INT(o, 2);
+    met_alerts_merge(NULL, &nve, &all); /* MET not fetched yet */
+    CHECK(all.valid && all.count == 2);
+    nve.valid = false;
+    met.valid = false;
+    met_alerts_merge(&met, &nve, &all);
+    CHECK(!all.valid && all.count == 0);
 }
