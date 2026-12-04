@@ -154,14 +154,18 @@ static void check_agent(char *out, size_t len)
                 }
             }
             nvs_close(h);
-            for (int i = 0; i < 8; i++) {
-                snprintf(id + 2 * i, 3, "%02x", raw[i]);
-            }
+        } else {
+            /* Not kept: this run's own, so it isn't merged with another
+             * display's in the list. */
+            esp_fill_random(raw, sizeof(raw));
+        }
+        for (int i = 0; i < 8; i++) {
+            snprintf(id + 2 * i, 3, "%02x", raw[i]);
         }
     }
     const bool dump = esp_core_dump_image_check() == ESP_OK;
-    snprintf(out, len, "MultiDisplay/%s (skjerm %s; %s%s)", esp_app_get_description()->version,
-             id[0] ? id : "0000000000000000", g_cfg->device_name, dump ? "; krasj" : "");
+    snprintf(out, len, "MultiDisplay/%s (skjerm %s; %s%s)", esp_app_get_description()->version, id,
+             g_cfg->device_name, dump ? "; krasj" : "");
 }
 
 /* Fetch and check the manifest into *o: NULL, or why not. */

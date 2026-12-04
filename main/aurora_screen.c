@@ -105,7 +105,17 @@ static void au_draw_cb(lv_event_t *e)
     const int strip_h = 16;
     const int y0 = top + strip_h + 8, y1 = BOARD_LCD_V_RES - 2 * lh - 12; /* the bars */
     const int w = AU_CHART_X1 - AU_CHART_X0;
-    const int first = hour_at(a, now) >= 0 ? hour_at(a, now) : 0;
+    /* From the hour now, else the first one not over (a gap in the
+     * hours); none left, nothing. */
+    int first = hour_at(a, now);
+    for (int i = 0; first < 0 && i < a->count; i++) {
+        if (a->hours[i].end > now) {
+            first = i;
+        }
+    }
+    if (first < 0) {
+        return;
+    }
 
     draw_text(layer, "Skyer", AU_X, top - 2, AU_CHART_X0 - AU_X - 4, LV_TEXT_ALIGN_LEFT, c_dim);
     draw_text(layer, "Kp", AU_X, y1 + 4, AU_CHART_X0 - AU_X - 4, LV_TEXT_ALIGN_LEFT, c_dim);
@@ -244,6 +254,14 @@ uint32_t aurora_screen_poll(int loc, int for_view)
         if (esp_lv_adapter_lock(-1) == ESP_OK) {
             *s_au[loc] = *s_scratch;
             stamp_now(&s_at[loc]);
+            /* As old as the weather screen's fetch, not the copy: its time
+             * shown, and fetched again an hour after it. */
+            const time_t now = time(NULL);
+            if (got_at > PLAUSIBLE_EPOCH_S && now >= got_at) {
+                const uint32_t age_ms = (uint32_t)(now - got_at) * 1000u;
+                s_at[loc].tick -= age_ms;
+                s_at[loc].when = got_at;
+            }
             esp_lv_adapter_unlock();
         }
     }

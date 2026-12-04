@@ -288,9 +288,13 @@ static int draw_travel(lv_layer_t *layer, const road_t *r, int lh)
         }
         /* "A - B - C" as "A – B – C". */
         size_t n = 0;
-        for (const char *p = t->name; *p && n + 4 < sizeof(name);) {
+        for (const char *p = t->name; *p && n + 1 < sizeof(name);) {
             if (strncmp(p, " - ", 3) == 0) {
-                n += (size_t)snprintf(name + n, sizeof(name) - n, " \xE2\x80\x93 ");
+                if (n + 5 >= sizeof(name)) {
+                    break; /* no room for " – " and the end */
+                }
+                memcpy(name + n, " \xE2\x80\x93 ", 5);
+                n += 5;
                 p += 3;
             } else {
                 name[n++] = *p++;

@@ -1600,3 +1600,10 @@ Review of the nickname change and the service, for security and speed
   camera near Tromsø would fit it, if its pictures may be shown.
 - [ ] **231. No travel-time routes north of Trondheim.** Vegvesen measures
   none there; the traffic screen simply shows none.
+- [x] **232. The 1.45.0 review (after release):** a travel-time route name
+  with many " - " could write a byte past its buffer; the aurora screen
+  dated a forecast taken from the weather screen by the copy, not the fetch;
+  the aurora chart could start with hours already over; displays without
+  NVS all reported id 000…0; the update-check log had no rate limit or cap
+  (now 6 a minute per sender, refused ones not logged, and heal.sh keeps it
+  under 4 MB). Fixed in 1.45.1.
