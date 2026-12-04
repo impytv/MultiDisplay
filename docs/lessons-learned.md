@@ -39,6 +39,12 @@ went wrong, why, and what to do next time.
 - [ ] **Host tests** (`make -C test/host`) pass, with new ones for new
   parsers or helpers.
 - [ ] **Norwegian** for everything a user sees.
+- [ ] **Server tests:** a change to `server/veg/veg.py` runs its tests,
+  `docker exec -w /app multidisplay-veg python -m unittest test_veg`.
+- [ ] **A code review before publishing:** review the release's diff
+  (`/code-review` over the commits since the last tag) before
+  `scripts/publish_firmware.py`, and fix what it finds first. The reviews
+  of 1.42 and 1.43.0, made after they were out, found seven bugs each.
 
 ## What went wrong
 

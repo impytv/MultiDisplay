@@ -56,7 +56,7 @@ menu "MultiDisplay Configuration"
 
     config MULTIDISPLAY_OTA_DEFAULT_URL
         string "Firmware update manifest URL (default)"
-        default "http://192.168.0.119:8070/manifest.json"
+        default "https://multidisplay.erlandsen.dev/manifest.json"
         help
             Where the display looks for new firmware (see
             docs/auto-update-plan.md), until another URL is saved on the

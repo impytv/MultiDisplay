@@ -17,3 +17,5 @@ esp_err_t nvs_set_str(nvs_handle_t h, const char *key, const char *v);
 esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *v, size_t len);
 esp_err_t nvs_set_u8(nvs_handle_t h, const char *key, uint8_t v);
 esp_err_t nvs_set_u16(nvs_handle_t h, const char *key, uint16_t v);
+esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out);
+esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t v);

@@ -1494,8 +1494,9 @@ Review of the nickname change and the service, for security and speed
 
 ## Alarms (1.43.0)
 
-- [ ] **193. An alarm can't be stopped from the display unless the alarm
-  screen is shown.** "Stopp" is on the alarm screen only; one woken by it
+- [x] **193. An alarm can't be stopped from the display unless the alarm
+  screen is shown.** Done in 1.44.0: a ring lights the display and shows
+  the alarm screen with Slumre and Stopp (when the alarm screen is on). "Stopp" is on the alarm screen only; one woken by it
   stops it on the speaker or in the Sonos app. Switching to the alarm
   screen (and lighting the display) when an alarm rings would help, if
   wanted.
@@ -1553,3 +1554,29 @@ Review of the nickname change and the service, for security and speed
   health check asks /veg/helse, which fails when the traffic messages are
   more than 15 minutes old. Nothing restarts an unhealthy container by
   itself; `docker ps` shows it.
+
+## Alarm wake-up, new displays and server tests (1.44.0)
+
+- [x] **215. A ring lights the display and shows "Slumre 9 min" and
+  "Stopp"** in a panel on the alarm screen.
+- [x] **216. Fade-in:** a start volume, an end volume and a time to rise
+  over (30 s to 30 min), set per alarm.
+- [x] **217. "Hopp over neste" per alarm, and a pause for all of them up
+  to a date.**
+- [x] **218. One command to flash a new display**
+  (`scripts/flash_new_display.py`).
+- [x] **219. A QR code of the user guide on the setup screen.**
+- [x] **220. Tests for veg.py** (`server/veg/test_veg.py`, run in the
+  container).
+- [x] **221. A code review before each release** is on the checklist in
+  `docs/lessons-learned.md`.
+- [ ] **222. The ring panel stays up when the alarm is stopped in the Sonos
+  app.** It goes after an hour, or at a tap on Stopp (which then stops
+  nothing), or at a tap beside the buttons. The alarm screen's poll could
+  ask the room whether it still plays.
+- [x] **223. A display flashed from the build has the update site's LAN
+  address as its default** (`CONFIG_MULTIDISPLAY_OTA_DEFAULT_URL`,
+  `http://192.168.0.119:8070/`). One given away updates only once its new
+  owner sets the public address on the setup page, and the setup screen's
+  QR code points to the LAN address too. Done in 1.44.0: the default is
+  the public address, https://multidisplay.erlandsen.dev/manifest.json.

@@ -114,6 +114,9 @@ static inline bool backoff_waiting(const backoff_t *b, uint32_t first_ms)
 /* Wake the weather task to poll the screen on show now, e.g. for data a
  * button on it asked for. Any task. */
 void app_wake_poll(void);
+/* An alarm rang (any task but LVGL's): light the display, as a touch does,
+ * and show the alarm screen if it is one of the screens. */
+void app_alarm_wake(void);
 
 /* A full-screen, transparent container for one screen, hidden until shown. */
 lv_obj_t *screen_root_create(lv_obj_t *screen);

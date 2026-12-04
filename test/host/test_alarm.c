@@ -15,7 +15,7 @@ static time_t at(int y, int m, int d, int h, int min)
 static alarm_t make(int h, int m, uint8_t days, int every, int parity)
 {
     alarm_t a = { .on = 1, .hour = (uint8_t)h, .minute = (uint8_t)m, .days = days, .every = (uint8_t)every,
-                  .parity = (uint8_t)parity, .volume = 25 };
+                  .parity = (uint8_t)parity, .volume = 25, .vol_start = 25 };
     snprintf(a.room, sizeof(a.room), "Soverom");
     snprintf(a.radio, sizeof(a.radio), "nrk_p1");
     return a;
@@ -47,6 +47,31 @@ void test_alarm(void)
     b = a;
     b.hour = 24;
     CHECK(!alarm_valid(&b));
+    b = a;
+    b.vol_start = 0;
+    CHECK(!alarm_valid(&b));
+    b = a;
+    b.fade_s = ALARM_FADE_MAX + 1;
+    CHECK(!alarm_valid(&b));
+    b.fade_s = ALARM_FADE_MAX;
+    CHECK(alarm_valid(&b));
+
+    /* Skipping one ring, and the pause. */
+    b = a;
+    b.skip_at = (uint32_t)at(2026, 12, 3, 6, 30);
+    CHECK_INT(alarm_next_ring(&b, at(2026, 12, 2, 7, 0), 0), at(2026, 12, 4, 6, 30));
+    CHECK_INT(alarm_next_ring(&b, at(2026, 12, 3, 7, 0), 0), at(2026, 12, 4, 6, 30)); /* past it: no matter */
+    CHECK(alarm_left_out(&b, at(2026, 12, 3, 6, 30), 0));
+    CHECK(!alarm_left_out(&b, at(2026, 12, 4, 6, 30), 0));
+    const int32_t xmas = alarm_day_of(at(2026, 12, 24, 12, 0));
+    CHECK_INT(alarm_next_ring(&a, at(2026, 12, 2, 7, 0), xmas), at(2026, 12, 25, 6, 30));
+    CHECK_INT(alarm_next_ring(&a, at(2026, 12, 2, 7, 0), alarm_day_of(at(2026, 12, 1, 12, 0))),
+              at(2026, 12, 3, 6, 30)); /* a pause over */
+    CHECK(alarm_left_out(&a, at(2026, 12, 24, 6, 30), xmas));
+    CHECK(!alarm_left_out(&a, at(2026, 12, 25, 6, 30), xmas));
+    /* A long pause, past alarm_next's two weeks. */
+    CHECK_INT(alarm_next_ring(&a, at(2026, 12, 2, 7, 0), alarm_day_of(at(2027, 2, 14, 12, 0))),
+              at(2027, 2, 15, 6, 30));
 
     /* Weekdays: 2026-12-02 is a Wednesday. */
     CHECK_INT(alarm_next(&a, at(2026, 12, 2, 6, 0)), at(2026, 12, 2, 6, 30));
@@ -117,8 +142,42 @@ void test_alarm(void)
     CHECK(alarm_save(list, 0) == ESP_OK);
     CHECK_INT(alarm_load(back), 0);
 
+    /* As 1.43 saved them: read with the volume at once, and saved anew. */
+    struct {
+        uint8_t on, hour, minute, days, every, parity, volume, pad;
+        char room[ALARM_ROOM_MAX], radio[ALARM_RADIO_MAX];
+    } v1[2] = { { 1, 6, 30, ALARM_WORKDAYS, 1, 0, 30, 0, "Soverom", "nrk_p1" },
+                { 0, 9, 0, 0x60, 2, 1, 12, 0, "Stua", "p4" } };
+    test_nvs_clear();
+    nvs_handle_t nh;
+    nvs_open("alarm", NVS_READWRITE, &nh);
+    nvs_set_blob(nh, "list", v1, sizeof(v1));
+    CHECK_INT(alarm_load(back), 2);
+    CHECK(back[0].hour == 6 && back[0].volume == 30 && back[0].vol_start == 30 && back[0].fade_s == 0 &&
+          strcmp(back[0].room, "Soverom") == 0 && back[1].every == 2 && back[1].parity == 1 && !back[1].on &&
+          strcmp(back[1].radio, "p4") == 0);
+    back[0].fade_s = 60;
+    CHECK(alarm_save(back, 2) == ESP_OK);
+    CHECK_INT(alarm_load(back), 2);
+    CHECK_INT(back[0].fade_s, 60); /* the new list read, not 1.43's */
+    /* 1.43's list stays for a rollback, and isn't read once all are deleted. */
+    size_t len = sizeof(v1);
+    CHECK(nvs_get_blob(nh, "list", v1, &len) == ESP_OK);
+    CHECK(alarm_save(back, 0) == ESP_OK);
+    CHECK_INT(alarm_load(back), 0);
+    test_nvs_clear();
+
+    /* The pause. */
+    CHECK_INT(alarm_pause_load(), 0);
+    CHECK(alarm_pause_save(xmas) == ESP_OK);
+    CHECK_INT(alarm_pause_load(), xmas);
+    CHECK(alarm_pause_save(0) == ESP_OK);
+    CHECK_INT(alarm_pause_load(), 0);
+
     /* The backup's JSON, and back. */
     list[1].on = 0;
+    list[1].vol_start = 5;
+    list[1].fade_s = 600;
     cJSON *j = alarm_to_json(list, 2);
     char *s = cJSON_PrintUnformatted(j);
     CHECK(strstr(s, "\"time\":\"06:30\",\"days\":[1,2,3,4,5],\"every_weeks\":1") != NULL);
@@ -135,6 +194,7 @@ void test_alarm(void)
                     "\"room\":\"Stua\",\"radio\":\"p4\"}]");
     CHECK_INT(alarm_from_json(j, back, err, sizeof(err)), 1);
     CHECK(back[0].hour == 5 && back[0].minute == 45 && back[0].days == 0x60 && back[0].on);
+    CHECK(back[0].vol_start == 10 && back[0].fade_s == 0); /* a 1.43 backup: the volume at once */
     cJSON_Delete(j);
     j = cJSON_Parse("[{},{},{},{}]");
     CHECK_INT(alarm_from_json(j, back, err, sizeof(err)), -1);

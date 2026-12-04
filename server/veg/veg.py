@@ -491,6 +491,13 @@ def set_weather(data):
     return len(Data.weather)
 
 
+def merge_situations(old, got, full, now):
+    """The situations after a pull: `got` alone if it was all of them, else
+    `old` with `got`'s changed ones; those over for good left out."""
+    sits = dict(got) if full else {**old, **got}
+    return {k: v for k, v in sits.items() if not ended(v, now)}
+
+
 def situation_poller():
     """Keep Data.situations up to date by delta pull (see the top)."""
     change, full_at = "0", 0.0
@@ -503,13 +510,10 @@ def situation_poller():
             data, headers = fetch_datex("GetSituation", DELTA.format(urllib.parse.quote(change, safe=":")))
             feed, got = parse_situations(data)
             now = time.time()
-            if change == "0" or feed == "FULL":
-                sits = got
+            full = change == "0" or feed == "FULL"
+            if full:
                 full_at = now
-            else:
-                sits = dict(Data.situations)
-                sits.update(got)
-            sits = {k: v for k, v in sits.items() if not ended(v, now)}
+            sits = merge_situations(Data.situations, got, full, now)
             Data.situations, Data.situations_at = sits, int(now)
             nxt = (headers.get("X-Change-Id") or "").strip()
             log(f"GetSituation {feed or '?'} from {change[-12:]}: {len(got)} changed, {len(sits)} kept, "

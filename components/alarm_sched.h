@@ -4,7 +4,9 @@
 /* The display's alarms (at most ALARM_MAX), set on the alarm page
  * (/alarmer, main/alarm.c): a radio channel started on a Sonos speaker at
  * a time of day, on some days of the week, every week or every other
- * week, at a set volume. Kept in NVS (namespace "alarm").
+ * week, at a set volume - reached at once, or rising to it from a start
+ * volume over a fade-in time. One ring can be skipped, and all of them
+ * paused till a date. Kept in NVS (namespace "alarm").
  *
  * Plain C apart from NVS, tested on the host; the times are local, by the
  * TZ set in main.c. */
@@ -21,6 +23,8 @@
 #define ALARM_ROOM_MAX 48 /* as sonos_room_t's name */
 #define ALARM_RADIO_MAX 24
 #define ALARM_VOLUME_DEFAULT 20
+#define ALARM_FADE_MAX 3600 /* s */
+#define ALARM_SNOOZE_S 540  /* "Slumre": nine minutes */
 
 /* Days of the week, Monday first. */
 #define ALARM_MON 0x01
@@ -34,10 +38,13 @@ typedef struct {
     uint8_t days;   /* ALARM_MON << (0 = Monday ... 6 = Sunday) */
     uint8_t every;  /* 1: every week, 2: every other week */
     uint8_t parity; /* every other week: the weeks with alarm_week_parity() this */
-    uint8_t volume; /* 1-100 */
-    uint8_t pad;
+    uint8_t volume;    /* 1-100; with a fade-in, the volume it ends at */
+    uint8_t vol_start; /* 1-100: the volume a fade-in starts at */
     char room[ALARM_ROOM_MAX];   /* the Sonos room's name */
     char radio[ALARM_RADIO_MAX]; /* the channel: a key of sonos_radios() */
+    uint16_t fade_s;   /* 0: the volume at once; else rising to it over this */
+    uint16_t pad;
+    uint32_t skip_at;  /* a ring left out ("Hopp over neste"): its time; 0 = none */
 } alarm_t;
 
 /* Whether `a` is whole: a time, some days, a room and a channel (the
@@ -56,6 +63,17 @@ int alarm_iso_week(time_t t);
  * never does. A time skipped by summer time rings at the hour after. */
 time_t alarm_next(const alarm_t *a, time_t after);
 
+/* The next time `a` really rings strictly after `after`: as alarm_next,
+ * but not its skipped ring, nor on a day up to and including `pause_day`
+ * (local days since 1970-01-01; 0 = no pause). */
+time_t alarm_next_ring(const alarm_t *a, time_t after, int32_t pause_day);
+
+/* Whether a ring of `a` at `t` is left out: skipped, or paused. */
+bool alarm_left_out(const alarm_t *a, time_t t, int32_t pause_day);
+
+/* The local day of `t`, as days since 1970-01-01 (for the pause). */
+int32_t alarm_day_of(time_t t);
+
 /* `days` as text: "hver dag", "mandag-fredag", "lørdag og søndag",
  * "man, ons, fre", "tirsdag". */
 void alarm_days_text(uint8_t days, char *out, size_t len);
@@ -66,6 +84,10 @@ int alarm_load(alarm_t *a);
 
 /* Save n alarms. */
 esp_err_t alarm_save(const alarm_t *a, int n);
+
+/* The pause: the last day (alarm_day_of) the alarms don't ring; 0 = none. */
+int32_t alarm_pause_load(void);
+esp_err_t alarm_pause_save(int32_t day);
 
 /* For the settings backup: the alarms as a JSON array, and back (at most
  * ALARM_MAX, those not valid refused); -1 with a reason in err if `json`

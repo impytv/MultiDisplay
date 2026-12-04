@@ -17,6 +17,11 @@
  * the time last looked is kept over a restart (RTC memory), so none rings
  * twice.
  *
+ * A volume can rise from a start volume to the alarm's over a fade-in time
+ * (the weather task sets it every few seconds). A ring lights the display
+ * and shows the alarm screen with "Slumre" (nine minutes) and "Stopp". A
+ * ring can be skipped ("Hopp over neste"), and all paused till a date.
+ *
  * The screen lists them, each with the time, the days, the channel, the
  * room and the volume and when it next rings, and a button that tries the
  * channel at that volume in that room ("Test"), and stops it again
@@ -38,6 +43,7 @@
 #include "alarm.h"
 #include "alarm_sched.h"
 #include "app.h"
+#include "civil_time.h"
 #include "form_util.h"
 #include "sonos_client.h"
 #include "theme.h"
@@ -56,12 +62,14 @@ static const char *TAG = "alarm";
 #define AL_NOTE_MS    15000
 #define AL_CMD_MS     15000            /* a tap not seen to in this long is dropped */
 #define AL_RTC_MAGIC  0xA1A2B0C5u
+#define AL_FADE_STEP_S 3               /* a fade-in's volume set at most this often */
 
 /* The alarms, as saved. s_lock; s_gen counts the changes. */
 static SemaphoreHandle_t s_lock;
 static EXT_RAM_BSS_ATTR alarm_t s_al[ALARM_MAX];
 static int s_n;
 static volatile uint32_t s_gen = 1;
+static volatile int32_t s_pause_day; /* alarm_pause_load(); 0 = none */
 
 /* Ringing; the weather task's. */
 static time_t s_checked;            /* alarms due up to this have been seen to */
@@ -70,6 +78,15 @@ static time_t s_retry_at[ALARM_MAX];
 static uint32_t s_pending_gen;      /* the list s_pending is for */
 static EXT_RAM_BSS_ATTR alarm_t s_pending_al[ALARM_MAX]; /* the alarm each is for */
 static volatile bool s_want_rooms;  /* the page found no speakers: look for them */
+/* A fade-in under way: the volume set from `from` to `to` over `dur` s. */
+typedef struct {
+    bool on;
+    uint8_t from, to, last, fails;
+    uint16_t dur;
+    time_t t0, last_at;
+    sonos_room_t room;
+} fade_t;
+static EXT_RAM_BSS_ATTR fade_t s_fade[ALARM_MAX];
 RTC_NOINIT_ATTR static uint32_t s_rtc_magic;
 RTC_NOINIT_ATTR static int64_t s_rtc_checked;
 
@@ -83,7 +100,8 @@ void alarm_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     s_n = alarm_load(s_al);
-    ESP_LOGI(TAG, "%d alarm(s)", s_n);
+    s_pause_day = alarm_pause_load();
+    ESP_LOGI(TAG, "%d alarm(s)%s", s_n, s_pause_day ? ", paused" : "");
 }
 
 /* A copy of the alarms; their count. */
@@ -136,9 +154,9 @@ static void when_text(time_t t, time_t now, char *out, size_t len)
 
 static EXT_RAM_BSS_ATTR sonos_room_t s_rooms[SONOS_ROOMS_MAX];
 
-/* Start alarm `a`'s channel in its room, alone, at its volume; the room
+/* Start alarm `a`'s channel in its room, alone, at volume `vol`; the room
  * into *room. */
-static esp_err_t start(const alarm_t *a, sonos_room_t *room)
+static esp_err_t start(const alarm_t *a, int vol, sonos_room_t *room)
 {
     const sonos_radio_t *radio = find_radio(a->radio);
     if (radio == NULL) {
@@ -167,7 +185,7 @@ static esp_err_t start(const alarm_t *a, sonos_room_t *room)
     }
     snprintf(room->coord, sizeof(room->coord), "%s", room->uuid);
     /* The volume first, so it doesn't start loud. */
-    if ((err = sonos_command(room, SONOS_VOLUME, a->volume)) != ESP_OK) {
+    if ((err = sonos_command(room, SONOS_VOLUME, vol)) != ESP_OK) {
         return err;
     }
     char art[SONOS_URL_MAX] = "", file[ALARM_RADIO_MAX + 8];
@@ -175,7 +193,7 @@ static esp_err_t start(const alarm_t *a, sonos_room_t *room)
     app_config_radio_url(g_cfg->ota_url, file, art, sizeof(art));
     err = sonos_play_radio(room, radio, art, "");
     if (err == ESP_OK) {
-        sonos_command(room, SONOS_VOLUME, a->volume); /* a radio started may bring the room's own */
+        sonos_command(room, SONOS_VOLUME, vol); /* a radio started may bring the room's own */
     }
     return err;
 }
@@ -187,6 +205,8 @@ typedef struct {
     sonos_room_t room;
 } playing_t;
 static EXT_RAM_BSS_ATTR playing_t s_play[ALARM_MAX];
+static int s_ring = -1;                /* the alarm whose ring is shown with Slumre and Stopp */
+static time_t s_snooze_at[ALARM_MAX];  /* snoozed: rings again at this */
 static char s_note[128];
 static uint32_t s_note_tick;
 static void show(void);
@@ -203,11 +223,109 @@ static void note_err(esp_err_t err, const alarm_t *a)
     s_note_tick = lv_tick_get();
 }
 
+/* An alarm rang (weather task): its Stopp, and its ring shown on a lit
+ * alarm screen. */
 static void started(int i, const sonos_room_t *room)
 {
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         s_play[i] = (playing_t){ .on = true, .tick = lv_tick_get(), .room = *room };
+        s_snooze_at[i] = 0;
+        s_ring = i;
         s_note[0] = '\0';
+        show();
+        esp_lv_adapter_unlock();
+    }
+    app_alarm_wake();
+}
+
+static void fade_start(int i, const alarm_t *a, const sonos_room_t *room, time_t now)
+{
+    if (a->fade_s == 0 || a->vol_start == a->volume) {
+        s_fade[i].on = false;
+        return;
+    }
+    s_fade[i] = (fade_t){ .on = true, .from = a->vol_start, .to = a->volume, .last = a->vol_start,
+                          .dur = a->fade_s, .t0 = now, .last_at = now, .room = *room };
+}
+
+/* The fade-ins' next volume, every AL_FADE_STEP_S; whether one was set. */
+static bool fade_step(time_t now)
+{
+    bool used = false;
+    for (int i = 0; i < ALARM_MAX; i++) {
+        fade_t *f = &s_fade[i];
+        if (!f->on || now - f->last_at < AL_FADE_STEP_S) {
+            continue;
+        }
+        const int64_t gone = now - f->t0;
+        const int v = gone >= f->dur ? f->to : f->from + (int)((f->to - f->from) * gone / f->dur);
+        if (v != f->last) {
+            used = true;
+            const esp_err_t err = sonos_command(&f->room, SONOS_VOLUME, v);
+            if (err == ESP_OK) {
+                f->last = (uint8_t)v;
+                f->fails = 0;
+            } else {
+                f->fails++;
+                ESP_LOGW(TAG, "Alarm %d: volume %d not set: %s", i + 1, v, esp_err_to_name(err));
+            }
+        }
+        f->last_at = now;
+        if (gone >= f->dur && f->last == f->to) {
+            ESP_LOGI(TAG, "Alarm %d: at volume %u", i + 1, f->to);
+            f->on = false;
+        } else if (f->fails >= 3 || gone >= f->dur + 60) {
+            /* The speaker gone, say: each try could hold the task up. */
+            ESP_LOGW(TAG, "Alarm %d: fade-in given up at volume %u", i + 1, f->last);
+            f->on = false;
+        }
+    }
+    return used;
+}
+
+/* Whether a and b are the same alarm, but for a skip set or taken away. */
+static bool same_alarm(const alarm_t *a, const alarm_t *b)
+{
+    alarm_t x = *a, y = *b;
+    x.skip_at = y.skip_at = 0;
+    return memcmp(&x, &y, sizeof(x)) == 0;
+}
+
+/* Weather task: s_pending and s_fade (by the list's place) brought to the
+ * list `al` of generation `gen`. Those pending or fading are kept with
+ * their alarm where it is still there unchanged (by content: its place may
+ * have moved), dropped where it was changed or deleted - s_checked has
+ * passed their time, so they wouldn't be found again. A snooze dropped
+ * goes from the screen too. */
+static void pending_sync(const alarm_t *al, int n, uint32_t gen)
+{
+    if (gen == s_pending_gen) {
+        return;
+    }
+    time_t pend[ALARM_MAX] = { 0 }, retry[ALARM_MAX] = { 0 };
+    static EXT_RAM_BSS_ATTR fade_t fades[ALARM_MAX];
+    memset(fades, 0, sizeof(fades));
+    for (int j = 0; j < ALARM_MAX; j++) {
+        for (int i = 0; (s_pending[j] != 0 || s_fade[j].on) && i < n; i++) {
+            if (pend[i] == 0 && !fades[i].on && same_alarm(&al[i], &s_pending_al[j])) {
+                pend[i] = s_pending[j];
+                retry[i] = s_retry_at[j];
+                fades[i] = s_fade[j];
+                break;
+            }
+        }
+    }
+    memcpy(s_pending, pend, sizeof(pend));
+    memcpy(s_retry_at, retry, sizeof(retry));
+    memcpy(s_fade, fades, sizeof(fades));
+    memcpy(s_pending_al, al, sizeof(s_pending_al));
+    s_pending_gen = gen;
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        for (int i = 0; i < ALARM_MAX; i++) {
+            if (s_snooze_at[i] != 0 && s_pending[i] == 0) {
+                s_snooze_at[i] = 0;
+            }
+        }
         show();
         esp_lv_adapter_unlock();
     }
@@ -226,29 +344,13 @@ void alarm_service(bool sonos_shown)
     static EXT_RAM_BSS_ATTR alarm_t al[ALARM_MAX]; /* the weather task's; its stack is 8 KB */
     uint32_t gen;
     const int n = copy_alarms(al, &gen);
-    if (gen != s_pending_gen) {
-        /* The list changed: those pending kept with their alarm where it is
-         * still there unchanged (by content, its place may have moved),
-         * dropped where it was changed or deleted. s_checked has passed
-         * their time, so they wouldn't be found again. */
-        time_t pend[ALARM_MAX] = { 0 }, retry[ALARM_MAX] = { 0 };
-        for (int j = 0; j < ALARM_MAX; j++) {
-            for (int i = 0; s_pending[j] != 0 && i < n; i++) {
-                if (pend[i] == 0 && memcmp(&al[i], &s_pending_al[j], sizeof(alarm_t)) == 0) {
-                    pend[i] = s_pending[j];
-                    retry[i] = s_retry_at[j];
-                    break;
-                }
-            }
-        }
-        memcpy(s_pending, pend, sizeof(pend));
-        memcpy(s_retry_at, retry, sizeof(retry));
-        memcpy(s_pending_al, al, sizeof(s_pending_al));
-        s_pending_gen = gen;
-    }
+    pending_sync(al, n, gen);
     for (int i = 0; i < n; i++) {
         const time_t due = s_pending[i] ? 0 : alarm_next(&al[i], s_checked);
-        if (due != 0 && due <= now) {
+        if (due != 0 && due <= now && alarm_left_out(&al[i], due, s_pause_day)) {
+            ESP_LOGI(TAG, "Alarm %d (%02u:%02u) left out: %s", i + 1, al[i].hour, al[i].minute,
+                     al[i].skip_at == (uint32_t)due ? "skipped" : "paused");
+        } else if (due != 0 && due <= now) {
             ESP_LOGI(TAG, "Alarm %d (%02u:%02u) rings: %s in %s at %u%%", i + 1, al[i].hour, al[i].minute,
                      al[i].radio, al[i].room, al[i].volume);
             s_pending[i] = due;
@@ -267,9 +369,10 @@ void alarm_service(bool sonos_shown)
         }
         sonos_room_t room;
         used = true;
-        const esp_err_t err = start(&al[i], &room);
+        const esp_err_t err = start(&al[i], al[i].fade_s ? al[i].vol_start : al[i].volume, &room);
         if (err == ESP_OK) {
             s_pending[i] = 0;
+            fade_start(i, &al[i], &room, now);
             started(i, &room);
         } else if (now - s_pending[i] >= AL_RETRY_S) {
             ESP_LOGE(TAG, "Alarm %d not started: %s; given up", i + 1, esp_err_to_name(err));
@@ -279,6 +382,7 @@ void alarm_service(bool sonos_shown)
             s_retry_at[i] = now + AL_RETRY_MS / 1000;
         }
     }
+    used |= fade_step(now);
     if (s_want_rooms) {
         s_want_rooms = false;
         int count = 0;
@@ -301,9 +405,15 @@ uint32_t alarm_wait_ms(void)
     const int n = copy_alarms(al, NULL);
     int64_t best = INT64_MAX;
     for (int i = 0; i < n; i++) {
-        const time_t next = s_pending[i] ? s_retry_at[i] : alarm_next(&al[i], now);
+        const time_t next = s_pending[i] ? s_retry_at[i] : alarm_next_ring(&al[i], now, s_pause_day);
         if (next != 0 && next - now < best) {
             best = next - now;
+        }
+    }
+    for (int i = 0; i < ALARM_MAX; i++) {
+        if (s_fade[i].on) {
+            const int64_t step = s_fade[i].last_at + AL_FADE_STEP_S - now;
+            best = step < best ? step : best;
         }
     }
     if (s_want_rooms) {
@@ -330,16 +440,24 @@ uint32_t alarm_wait_ms(void)
 #define AL_BTN_X  (AL_CARD_W - 16 - AL_BTN_W) /* in the card */
 #define AL_TEXT_X 196
 #define AL_TAP_PAD 10
+/* The ring: a panel over the cards with two big buttons. */
+#define AL_RING_Y   64
+#define AL_RBTN_Y   (AL_RING_Y + 216)
+#define AL_RBTN_W   340
+#define AL_RBTN_H   124
+#define AL_RBTN_X1  40
+#define AL_RBTN_X2  (BOARD_LCD_H_RES - 40 - AL_RBTN_W)
 
 typedef struct {
-    lv_obj_t *card, *time, *days, *what, *next, *btn, *btn_label;
+    lv_obj_t *card, *time, *days, *what, *vol, *next, *btn, *btn_label;
 } card_t;
 
-static lv_obj_t *s_root, *s_empty, *s_note_label;
+static lv_obj_t *s_root, *s_empty, *s_note_label, *s_pause_label;
+static lv_obj_t *s_ring_panel, *s_ring_time, *s_ring_what, *s_ring_vol;
 static card_t s_card[ALARM_MAX];
 static big_clock_t s_clock;
 /* Under the adapter lock: the buttons pressed, for the weather task. */
-typedef enum { CMD_NONE, CMD_TEST, CMD_STOP } cmd_t;
+typedef enum { CMD_NONE, CMD_TEST, CMD_STOP, CMD_SNOOZE } cmd_t;
 static cmd_t s_cmd[ALARM_MAX];
 static bool s_busy[ALARM_MAX]; /* a command on its way */
 static uint32_t s_cmd_tick[ALARM_MAX];
@@ -360,11 +478,30 @@ static void clock_timer_cb(lv_timer_t *t)
     }
 }
 
+static lv_obj_t *ring_button(lv_obj_t *parent, int x, const char *text, lv_palette_t colour)
+{
+    lv_obj_t *b = lv_obj_create(parent);
+    lv_obj_remove_style_all(b);
+    lv_obj_set_pos(b, x, AL_RBTN_Y - AL_RING_Y);
+    lv_obj_set_size(b, AL_RBTN_W, AL_RBTN_H);
+    lv_obj_set_style_radius(b, AL_RBTN_H / 2, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(b, lv_palette_main(colour), 0);
+    lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *l = lv_label_create(b);
+    lv_obj_set_style_text_color(l, lv_color_white(), 0);
+    lv_obj_set_style_text_font(l, g_font_large, 0);
+    lv_label_set_text(l, text);
+    lv_obj_center(l);
+    return b;
+}
+
 static lv_obj_t *line(lv_obj_t *parent, int w)
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_obj_set_width(l, w);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(l, lv_font_get_line_height(lv_obj_get_style_text_font(l, LV_PART_MAIN))); /* one line */
     lv_label_set_text(l, "");
     return l;
 }
@@ -408,11 +545,12 @@ lv_obj_t *alarm_build(lv_obj_t *screen)
         lv_obj_set_size(col, AL_BTN_X - AL_TEXT_X - 12, AL_CARD_H);
         lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-        lv_obj_set_style_pad_row(col, 4, 0);
+        lv_obj_set_style_pad_row(col, 2, 0);
         lv_obj_clear_flag(col, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         const int w = AL_BTN_X - AL_TEXT_X - 12;
         c->days = line(col, w);
         c->what = line(col, w);
+        c->vol = line(col, w);
         c->next = line(col, w);
         lv_obj_set_style_text_color(c->next, muted, 0);
 
@@ -438,8 +576,51 @@ lv_obj_t *alarm_build(lv_obj_t *screen)
     lv_label_set_text(s_empty, "Ingen alarmer enn\xC3\xA5.\n\nLegg dem til under Alarmer p\xC3\xA5 skjermens "
                                "nettside (navigasjonssiden).");
     lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
+
+    s_pause_label = lv_label_create(s_root);
+    lv_obj_set_pos(s_pause_label, 200, 42);
+    lv_obj_set_width(s_pause_label, 330);
+    lv_label_set_long_mode(s_pause_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(s_pause_label, muted, 0);
+    lv_label_set_text(s_pause_label, "");
+
+    s_ring_panel = lv_obj_create(s_root);
+    lv_obj_remove_style_all(s_ring_panel);
+    lv_obj_set_pos(s_ring_panel, 0, AL_RING_Y);
+    lv_obj_set_size(s_ring_panel, BOARD_LCD_H_RES, BOARD_LCD_V_RES - AL_RING_Y);
+    lv_obj_set_style_bg_opa(s_ring_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_ring_panel, theme_color(0x1B2126, 0xF7F7F7), 0);
+    lv_obj_clear_flag(s_ring_panel, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    s_ring_time = lv_label_create(s_ring_panel);
+    lv_obj_set_style_text_font(s_ring_time, big != NULL ? big : g_font_large, 0);
+    lv_obj_align(s_ring_time, LV_ALIGN_TOP_MID, 0, 24);
+    s_ring_what = lv_label_create(s_ring_panel);
+    lv_obj_set_width(s_ring_what, BOARD_LCD_H_RES - 80);
+    lv_obj_set_style_text_align(s_ring_what, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_ring_what, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_font(s_ring_what, g_font_large, 0);
+    lv_obj_align(s_ring_what, LV_ALIGN_TOP_MID, 0, 104);
+    s_ring_vol = lv_label_create(s_ring_panel);
+    lv_obj_set_style_text_color(s_ring_vol, muted, 0);
+    lv_obj_align(s_ring_vol, LV_ALIGN_TOP_MID, 0, 152);
+    ring_button(s_ring_panel, AL_RBTN_X1, "Slumre 9 min", LV_PALETTE_BLUE);
+    ring_button(s_ring_panel, AL_RBTN_X2, "Stopp", LV_PALETTE_RED);
+    lv_obj_add_flag(s_ring_panel, LV_OBJ_FLAG_HIDDEN);
     lv_timer_create(clock_timer_cb, 1000, NULL);
     return s_root;
+}
+
+/* "volum 30", or "volum 5 til 30 over 10 minutter". */
+static void volume_text(const alarm_t *a, char *out, size_t len)
+{
+    if (a->fade_s == 0 || a->vol_start == a->volume) {
+        snprintf(out, len, "volum %u", a->volume);
+    } else if (a->fade_s < 60) {
+        snprintf(out, len, "volum %u til %u over %u sekunder", a->vol_start, a->volume, a->fade_s);
+    } else {
+        snprintf(out, len, "volum %u til %u over %u minutt%s", a->vol_start, a->volume, a->fade_s / 60,
+                 a->fade_s < 120 ? "" : "er");
+    }
 }
 
 /* Fill the cards from the alarms (adapter lock held). */
@@ -452,12 +633,17 @@ static void show(void)
     const int n = copy_alarms(al, NULL);
     const time_t now = time(NULL);
     const uint32_t tick = lv_tick_get();
+    const int32_t pause = s_pause_day;
     for (int i = 0; i < ALARM_MAX; i++) {
         card_t *c = &s_card[i];
         if (i >= n) {
             lv_obj_add_flag(c->card, LV_OBJ_FLAG_HIDDEN);
             s_play[i].on = false;
+            s_snooze_at[i] = 0;
             continue;
+        }
+        if (s_snooze_at[i] != 0 && now > s_snooze_at[i] + AL_RETRY_S) {
+            s_snooze_at[i] = 0; /* rung again, or given up */
         }
         const alarm_t *a = &al[i];
         lv_obj_clear_flag(c->card, LV_OBJ_FLAG_HIDDEN);
@@ -467,25 +653,36 @@ static void show(void)
         days[0] = (char)(days[0] >= 'a' && days[0] <= 'z' ? days[0] - 'a' + 'A' : days[0]);
         lv_label_set_text_fmt(c->days, "%s%s", days, a->every == 2 ? ", annenhver uke" : "");
         const sonos_radio_t *r = find_radio(a->radio);
-        lv_label_set_text_fmt(c->what, "%s p\xC3\xA5 %s, volum %u", r != NULL ? r->name : a->radio, a->room,
-                              a->volume);
-        if (!a->on) {
+        char vol[40];
+        volume_text(a, vol, sizeof(vol));
+        lv_label_set_text_fmt(c->what, "%s p\xC3\xA5 %s", r != NULL ? r->name : a->radio, a->room);
+        vol[0] = (char)(vol[0] - 'a' + 'A');
+        lv_label_set_text(c->vol, vol);
+        if (s_snooze_at[i] != 0) {
+            char hm[8];
+            struct tm lt;
+            localtime_r(&s_snooze_at[i], &lt);
+            snprintf(hm, sizeof(hm), "%02d:%02d", lt.tm_hour, lt.tm_min);
+            lv_label_set_text_fmt(c->next, "Slumrer til %s", hm);
+        } else if (!a->on) {
             lv_label_set_text(c->next, "Av");
         } else if (now < PLAUSIBLE_EPOCH_S) {
             lv_label_set_text(c->next, "Venter p\xC3\xA5 klokken");
         } else {
             char when[64];
-            const time_t next = alarm_next(a, now);
+            const time_t next = alarm_next_ring(a, now, pause);
             when_text(next, now, when, sizeof(when));
-            lv_label_set_text_fmt(c->next, "Neste: %s", next != 0 ? when : "aldri");
+            const bool skips = a->skip_at != 0 && (time_t)a->skip_at > now;
+            lv_label_set_text_fmt(c->next, "Neste: %s%s", next != 0 ? when : "aldri", skips ? " (hopper over en)" : "");
         }
         lv_obj_set_style_opa(c->time, a->on ? LV_OPA_COVER : LV_OPA_50, 0);
         lv_obj_set_style_opa(c->days, a->on ? LV_OPA_COVER : LV_OPA_50, 0);
         lv_obj_set_style_opa(c->what, a->on ? LV_OPA_COVER : LV_OPA_50, 0);
+        lv_obj_set_style_opa(c->vol, a->on ? LV_OPA_COVER : LV_OPA_50, 0);
         if (s_play[i].on && tick - s_play[i].tick >= AL_PLAY_MS) {
             s_play[i].on = false;
         }
-        const bool stop = s_play[i].on;
+        const bool stop = s_play[i].on || s_snooze_at[i] != 0;
         lv_label_set_text(c->btn_label, s_busy[i] ? "..." : stop ? "Stopp" : "Test");
         lv_obj_set_style_bg_color(c->btn, lv_palette_main(stop ? LV_PALETTE_RED : LV_PALETTE_BLUE), 0);
     }
@@ -498,6 +695,31 @@ static void show(void)
         s_note[0] = '\0';
     }
     lv_label_set_text(s_note_label, s_note);
+    if (pause > 0 && pause >= alarm_day_of(now)) {
+        int y, m, d;
+        civil_from_days(pause, &y, &m, &d);
+        lv_label_set_text_fmt(s_pause_label, "Pause til og med %d. %s", d, MONTH[(m - 1) % 12]);
+    } else {
+        lv_label_set_text(s_pause_label, "");
+    }
+
+    /* The ring, while its alarm plays. */
+    if (s_ring >= 0 && (s_ring >= n || !s_play[s_ring].on)) {
+        s_ring = -1;
+    }
+    if (s_ring >= 0) {
+        const alarm_t *a = &al[s_ring];
+        const sonos_radio_t *r = find_radio(a->radio);
+        char vol[40];
+        volume_text(a, vol, sizeof(vol));
+        lv_label_set_text_fmt(s_ring_time, "%02u:%02u", a->hour, a->minute);
+        lv_label_set_text_fmt(s_ring_what, "%s p\xC3\xA5 %s", r != NULL ? r->name : a->radio, a->room);
+        vol[0] = (char)(vol[0] - 'a' + 'A');
+        lv_label_set_text(s_ring_vol, vol);
+        lv_obj_clear_flag(s_ring_panel, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_ring_panel, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void alarm_enter(void)
@@ -508,8 +730,35 @@ void alarm_enter(void)
     show();
 }
 
+static bool in_box(int x, int y, int bx, int by, int w, int h)
+{
+    return x >= bx - AL_TAP_PAD && x < bx + w + AL_TAP_PAD && y >= by - AL_TAP_PAD && y < by + h + AL_TAP_PAD;
+}
+
+bool alarm_ringing(void)
+{
+    return s_ring >= 0;
+}
+
 bool alarm_tap(int x, int y)
 {
+    if (!lv_obj_has_flag(s_ring_panel, LV_OBJ_FLAG_HIDDEN)) {
+        const int i = s_ring;
+        const bool snooze = in_box(x, y, AL_RBTN_X1, AL_RBTN_Y, AL_RBTN_W, AL_RBTN_H);
+        if (i >= 0 && !s_busy[i] && (snooze || in_box(x, y, AL_RBTN_X2, AL_RBTN_Y, AL_RBTN_W, AL_RBTN_H))) {
+            s_cmd[i] = snooze ? CMD_SNOOZE : CMD_STOP;
+            s_cmd_tick[i] = lv_tick_get();
+            s_busy[i] = true;
+            s_ring = -1; /* the panel away at once */
+            show();
+            app_wake_poll();
+        }
+        if (i >= 0 && s_ring == i) { /* beside the buttons: the panel away, the radio left playing */
+            s_ring = -1;
+            show();
+        }
+        return true;
+    }
     for (int i = 0; i < ALARM_MAX; i++) {
         if (lv_obj_has_flag(s_card[i].card, LV_OBJ_FLAG_HIDDEN)) {
             continue;
@@ -518,7 +767,7 @@ bool alarm_tap(int x, int y)
         if (x >= bx - AL_TAP_PAD && x < bx + AL_BTN_W + AL_TAP_PAD && y >= by - AL_TAP_PAD &&
             y < by + AL_BTN_H + AL_TAP_PAD) {
             if (!s_busy[i]) {
-                s_cmd[i] = s_play[i].on ? CMD_STOP : CMD_TEST;
+                s_cmd[i] = s_play[i].on || s_snooze_at[i] != 0 ? CMD_STOP : CMD_TEST;
                 s_cmd_tick[i] = lv_tick_get();
                 s_busy[i] = true;
                 show();
@@ -551,7 +800,10 @@ uint32_t alarm_poll(int for_view)
     esp_lv_adapter_unlock();
 
     static EXT_RAM_BSS_ATTR alarm_t al[ALARM_MAX];
-    const int n = copy_alarms(al, NULL);
+    uint32_t gen;
+    const int n = copy_alarms(al, &gen);
+    pending_sync(al, n, gen); /* s_pending by this list's places */
+    const time_t now = time(NULL);
     bool used = false;
     for (int i = 0; i < ALARM_MAX; i++) {
         if (cmds[i] == CMD_NONE) {
@@ -560,19 +812,32 @@ uint32_t alarm_poll(int for_view)
         used = true;
         esp_err_t err = ESP_ERR_INVALID_STATE;
         sonos_room_t room;
-        if (cmds[i] == CMD_STOP && !play[i].on) {
-            err = ESP_OK; /* deleted or timed out meanwhile: nothing of ours to stop */
-        } else if (cmds[i] == CMD_STOP) {
-            err = sonos_command(&play[i].room, SONOS_STOP, 0);
-            ESP_LOGI(TAG, "Alarm %d stopped in %s: %s", i + 1, play[i].room.name, esp_err_to_name(err));
+        time_t snooze = 0;
+        if (cmds[i] == CMD_STOP || cmds[i] == CMD_SNOOZE) {
+            s_fade[i].on = false;
+            s_pending[i] = 0; /* a snooze, or a start tried again */
+            err = ESP_OK;
+            if (play[i].on) { /* else deleted or timed out meanwhile: nothing of ours to stop */
+                err = sonos_command(&play[i].room, SONOS_STOP, 0);
+                ESP_LOGI(TAG, "Alarm %d %s in %s: %s", i + 1, cmds[i] == CMD_SNOOZE ? "snoozed" : "stopped",
+                         play[i].room.name, esp_err_to_name(err));
+            }
+            if (cmds[i] == CMD_SNOOZE && i < n) {
+                /* Rung again as one due then (alarm_service). */
+                snooze = now + ALARM_SNOOZE_S;
+                s_pending[i] = snooze;
+                s_retry_at[i] = snooze;
+                s_pending_al[i] = al[i];
+            }
         } else if (i < n) {
-            err = start(&al[i], &room);
+            err = start(&al[i], al[i].volume, &room); /* the test: at the volume it ends at */
             ESP_LOGI(TAG, "Alarm %d tried: %s", i + 1, esp_err_to_name(err));
         }
         if (esp_lv_adapter_lock(-1) == ESP_OK) {
             s_busy[i] = false;
-            if (cmds[i] == CMD_STOP) {
+            if (cmds[i] != CMD_TEST) {
                 s_play[i].on = false; /* stopped, or gone: tried again as a test */
+                s_snooze_at[i] = snooze;
                 if (err != ESP_OK && i < n) {
                     note_err(err, &al[i]);
                 }
@@ -628,6 +893,7 @@ static void new_alarm(alarm_t *a)
     a->days = ALARM_WORKDAYS;
     a->every = 1;
     a->volume = ALARM_VOLUME_DEFAULT;
+    a->vol_start = 5;
     snprintf(a->room, sizeof(a->room), "%s", g_cfg->so_room);
     if (a->room[0] == '\0') {
         char names[1][48];
@@ -652,9 +918,13 @@ static char *build_form(char *p, char *end, int slot, int idx, const alarm_t *a,
     }
     if (idx >= 0 && a->on && now > PLAUSIBLE_EPOCH_S) {
         char when[64];
-        const time_t next = alarm_next(a, now);
+        const time_t next = alarm_next_ring(a, now, s_pause_day);
         when_text(next, now, when, sizeof(when));
         p = buf_append(p, end, "<small>Neste gang: <b>%s</b></small>", next ? when : "aldri");
+        if (a->skip_at != 0 && (time_t)a->skip_at > now) {
+            when_text((time_t)a->skip_at, now, when, sizeof(when));
+            p = buf_append(p, end, "<br><small>Hopper over %s.</small>", when);
+        }
     } else if (idx >= 0 && !a->on) {
         p = buf_append(p, end, "<small>Av.</small>");
     }
@@ -711,13 +981,56 @@ static char *build_form(char *p, char *end, int slot, int idx, const alarm_t *a,
     } else if (n_rooms == 0) {
         p = buf_append(p, end, "<option value=''>Ingen funnet enn&aring;</option>");
     }
+    static const uint16_t FADES[] = { 0, 30, 60, 120, 180, 300, 600, 900, 1200, 1800 };
+    p = buf_append(p, end, "</select><label>Volumet</label><select name=fade onchange=\"this.form.querySelector("
+                           "'.v0').hidden=this.value=='0';this.form.querySelector('.v1').textContent=this.value=="
+                           "'0'?'Volum':'Sluttvolum'\">");
+    bool fade_found = false;
+    for (size_t k = 0; k < sizeof(FADES) / sizeof(FADES[0]); k++) {
+        const bool sel = FADES[k] == a->fade_s;
+        fade_found |= sel;
+        if (FADES[k] == 0) {
+            p = buf_append(p, end, "<option value=0%s>Straks</option>", sel ? " selected" : "");
+        } else if (FADES[k] < 60) {
+            p = buf_append(p, end, "<option value=%u%s>&Oslash;ker over %u sekunder</option>", FADES[k],
+                           sel ? " selected" : "", FADES[k]);
+        } else {
+            p = buf_append(p, end, "<option value=%u%s>&Oslash;ker over %u minutt%s</option>", FADES[k],
+                           sel ? " selected" : "", FADES[k] / 60, FADES[k] == 60 ? "" : "er");
+        }
+    }
+    if (!fade_found) { /* from a backup */
+        p = buf_append(p, end, "<option value=%u selected>&Oslash;ker over %u sekunder</option>", a->fade_s,
+                       a->fade_s);
+    }
+    const bool fades = a->fade_s != 0;
     p = buf_append(p, end,
-                   "</select><label>Volum</label><div class=vol><input type=range name=vol min=1 max=100 value=%u "
-                   "oninput=\"this.nextElementSibling.textContent=this.value\"><output>%u</output></div>"
-                   "<button type=submit>%s</button></form>",
-                   a->volume, a->volume, idx >= 0 ? "Lagre" : "Legg til");
+                   "</select><div class=v0%s><label>Startvolum</label><div class=vol><input type=range name=vol0 "
+                   "min=1 max=100 value=%u oninput=\"this.nextElementSibling.textContent=this.value\"><output>%u"
+                   "</output></div></div><label class=v1>%s</label><div class=vol><input type=range name=vol min=1 "
+                   "max=100 value=%u oninput=\"this.nextElementSibling.textContent=this.value\"><output>%u</output>"
+                   "</div><button type=submit>%s</button></form>",
+                   fades ? "" : " hidden", a->vol_start, a->vol_start, fades ? "Sluttvolum" : "Volum", a->volume,
+                   a->volume, idx >= 0 ? "Lagre" : "Legg til");
     if (idx < 0) {
         p = buf_append(p, end, "</details>");
+    }
+    if (idx >= 0 && a->on && now > PLAUSIBLE_EPOCH_S) {
+        /* Leave out the next ring, or take that back. */
+        const bool skips = a->skip_at != 0 && (time_t)a->skip_at > now;
+        const time_t next = skips ? 0 : alarm_next_ring(a, now, s_pause_day);
+        if (skips || next != 0) {
+            char when[64] = "";
+            if (next != 0) {
+                when_text(next, now, when, sizeof(when));
+            }
+            p = buf_append(p, end,
+                           "<form method=post action=/alarmer/hopp><input type=hidden name=i value=%d>"
+                           "<input type=hidden name=g value=%lu><input type=hidden name=s value=%d>"
+                           "<button type=submit class=del style='color:var(--acc)'>%s%s</button></form>",
+                           idx, (unsigned long)gen, skips ? 0 : 1, skips ? "Ikke hopp over likevel" : "Hopp over neste: ",
+                           skips ? "" : when);
+        }
     }
     if (idx >= 0) {
         p = buf_append(p, end,
@@ -773,6 +1086,24 @@ static esp_err_t send_page(httpd_req_t *req, const form_t *f, const char *ok)
     alarm_t al[ALARM_MAX];
     uint32_t gen;
     const int n = copy_alarms(al, &gen);
+    const int32_t pause = s_pause_day;
+    if (n > 0 && now >= PLAUSIBLE_EPOCH_S) {
+        /* All of them off till a date: a holiday. */
+        p = buf_append(p, end, "<h2>Pause</h2>");
+        if (pause > 0 && pause >= alarm_day_of(now)) {
+            int y, m, d;
+            civil_from_days(pause, &y, &m, &d);
+            p = buf_append(p, end,
+                           "<p>Alarmene ringer ikke til og med <b>%d. %s %d</b>.</p><form method=post "
+                           "action=/alarmer/pause><input type=hidden name=til value=''><button type=submit "
+                           "class=del style='color:var(--acc)'>Fjern pausen</button></form>",
+                           d, MONTH[(m - 1) % 12], y);
+        } else {
+            p = buf_append(p, end,
+                           "<form method=post action=/alarmer/pause><label>Ingen alarmer til og med</label>"
+                           "<input type=date name=til required><button type=submit>Sett pause</button></form>");
+        }
+    }
     if (f != NULL && (f->idx >= n || (f->idx < 0 && n >= ALARM_MAX))) { /* no form to show it in */
         p = buf_append(p, end, "<p class=err>%s</p>", f->err);
     }
@@ -795,13 +1126,15 @@ static esp_err_t send_page(httpd_req_t *req, const form_t *f, const char *ok)
     return err;
 }
 
-/* GET /alarmer, ?ok=1 (saved) or 2 (deleted). */
+/* GET /alarmer, ?ok=1 (saved), 2 (deleted), 3/4 (skipped or not), 5/6 (paused or not). */
 static esp_err_t h_page(httpd_req_t *req)
 {
     char q[16], v[4];
     const char *ok = NULL;
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "ok", v, sizeof(v)) == ESP_OK) {
-        ok = v[0] == '1' ? "Lagret." : v[0] == '2' ? "Slettet." : NULL;
+        static const char *const OK[] = { NULL, "Lagret.", "Slettet.", "Neste ringing hoppes over.",
+                                          "Neste ringing hoppes ikke over.", "Pausen er satt.", "Pausen er fjernet." };
+        ok = v[0] >= '1' && v[0] <= '6' ? OK[v[0] - '0'] : NULL;
     }
     return send_page(req, NULL, ok);
 }
@@ -867,6 +1200,10 @@ static esp_err_t h_save(httpd_req_t *req)
     form_field(body, "rom", a->room, sizeof(a->room));
     const int vol = form_field(body, "vol", v, sizeof(v)) ? atoi(v) : ALARM_VOLUME_DEFAULT;
     a->volume = (uint8_t)(vol < 1 ? 1 : vol > 100 ? 100 : vol);
+    const int vol0 = form_field(body, "vol0", v, sizeof(v)) ? atoi(v) : a->volume;
+    a->vol_start = (uint8_t)(vol0 < 1 ? 1 : vol0 > 100 ? 100 : vol0);
+    const int fade = form_field(body, "fade", v, sizeof(v)) ? atoi(v) : 0;
+    a->fade_s = (uint16_t)(fade < 0 ? 0 : fade > ALARM_FADE_MAX ? ALARM_FADE_MAX : fade);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool stale = gen != s_gen || f.idx >= s_n || (f.idx < 0 && s_n >= ALARM_MAX);
@@ -899,6 +1236,13 @@ static esp_err_t h_save(httpd_req_t *req)
         alarm_t al[ALARM_MAX];
         memcpy(al, s_al, sizeof(al));
         int n = s_n;
+        if (f.idx >= 0) {
+            /* A skip kept while the alarm rings when it did. */
+            const alarm_t *o = &al[f.idx];
+            const bool same_times = o->on == a->on && o->hour == a->hour && o->minute == a->minute &&
+                                    o->days == a->days && o->every == a->every && o->parity == a->parity;
+            a->skip_at = same_times ? o->skip_at : 0;
+        }
         al[f.idx >= 0 ? f.idx : n++] = *a;
         if (alarm_save(al, n) == ESP_OK) {
             memcpy(s_al, al, sizeof(al));
@@ -958,8 +1302,12 @@ static esp_err_t h_delete(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "Deleted alarm %d", i + 1);
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
-        /* The buttons follow the list: what played is the screen's no longer. */
-        memset(s_play, 0, sizeof(s_play));
+        /* The buttons follow the list: those after it move up. */
+        memmove(&s_play[i], &s_play[i + 1], (size_t)(ALARM_MAX - i - 1) * sizeof(s_play[0]));
+        memset(&s_play[ALARM_MAX - 1], 0, sizeof(s_play[0]));
+        memmove(&s_snooze_at[i], &s_snooze_at[i + 1], (size_t)(ALARM_MAX - i - 1) * sizeof(s_snooze_at[0]));
+        s_snooze_at[ALARM_MAX - 1] = 0;
+        s_ring = s_ring == i ? -1 : s_ring > i ? s_ring - 1 : s_ring;
         drop_cmds();
         show();
         esp_lv_adapter_unlock();
@@ -968,8 +1316,93 @@ static esp_err_t h_delete(httpd_req_t *req)
     return see_other(req, "/alarmer?ok=2");
 }
 
+/* POST /alarmer/hopp: leave out alarm i's next ring (s=1), or not (s=0). */
+static esp_err_t h_skip(httpd_req_t *req)
+{
+    char body[96], v[16];
+    if (!read_body(req, body, sizeof(body)) || !form_field(body, "i", v, sizeof(v))) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "Mangler hvilken alarm.");
+    }
+    const int i = atoi(v);
+    const uint32_t gen = form_field(body, "g", v, sizeof(v)) ? (uint32_t)strtoul(v, NULL, 10) : 0;
+    const bool skip = form_field(body, "s", v, sizeof(v)) && v[0] == '1';
+    const time_t now = time(NULL);
+    const char *why = NULL;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (gen != s_gen || i < 0 || i >= s_n) {
+        why = ERR_CHANGED;
+    } else {
+        alarm_t al[ALARM_MAX];
+        memcpy(al, s_al, sizeof(al));
+        const time_t next = skip ? alarm_next_ring(&al[i], now, s_pause_day) : 0;
+        al[i].skip_at = (uint32_t)next;
+        if (skip && next == 0) {
+            why = "Alarmen ringer ikke, s&aring; det er ingenting &aring; hoppe over.";
+        } else if (alarm_save(al, s_n) == ESP_OK) {
+            memcpy(s_al, al, sizeof(al));
+            s_gen++;
+        } else {
+            why = "Kunne ikke lagre. Pr&oslash;v igjen.";
+        }
+    }
+    xSemaphoreGive(s_lock);
+    if (why != NULL) {
+        return send_page(req, &(form_t){ .idx = ALARM_MAX, .err = why }, NULL);
+    }
+    ESP_LOGI(TAG, "Alarm %d: next ring %s", i + 1, skip ? "skipped" : "not skipped");
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        show();
+        esp_lv_adapter_unlock();
+    }
+    app_wake_poll();
+    return see_other(req, skip ? "/alarmer?ok=3" : "/alarmer?ok=4");
+}
+
+/* POST /alarmer/pause: til=YYYY-MM-DD, the last day without alarms; empty
+ * takes the pause away. */
+static esp_err_t h_pause(httpd_req_t *req)
+{
+    char body[96], v[16] = "";
+    if (!read_body(req, body, sizeof(body))) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "Skjemaet er for stort.");
+    }
+    form_field(body, "til", v, sizeof(v));
+    int y = 0, m = 0, d = 0;
+    int32_t day = 0;
+    if (v[0] != '\0') {
+        const time_t now = time(NULL);
+        if (sscanf(v, "%4d-%2d-%2d", &y, &m, &d) != 3 || m < 1 || m > 12 || d < 1 || d > 31) {
+            return send_page(req, &(form_t){ .idx = ALARM_MAX, .err = "Velg en dato." }, NULL);
+        }
+        day = (int32_t)days_from_civil(y, m, d);
+        int y2, m2, d2;
+        civil_from_days(day, &y2, &m2, &d2);
+        if (y2 != y || m2 != m || d2 != d) {
+            return send_page(req, &(form_t){ .idx = ALARM_MAX, .err = "Velg en dato." }, NULL);
+        }
+        if (now < PLAUSIBLE_EPOCH_S || day < alarm_day_of(now)) {
+            return send_page(req, &(form_t){ .idx = ALARM_MAX, .err = "Velg en dato fra i dag av." }, NULL);
+        }
+    }
+    if (alarm_pause_save(day) != ESP_OK) {
+        return send_page(req, &(form_t){ .idx = ALARM_MAX, .err = "Kunne ikke lagre. Pr&oslash;v igjen." }, NULL);
+    }
+    s_pause_day = day;
+    ESP_LOGI(TAG, "Pause: %s", day ? v : "taken away");
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        show();
+        esp_lv_adapter_unlock();
+    }
+    app_wake_poll();
+    return see_other(req, day ? "/alarmer?ok=5" : "/alarmer?ok=6");
+}
+
 void alarm_add_handlers(void)
 {
+    wifi_provision_add_post_handler("/alarmer/hopp", h_skip);
+    wifi_provision_add_post_handler("/alarmer/pause", h_pause);
     wifi_provision_add_page_handler("/alarmer", h_page);
     wifi_provision_add_post_handler("/alarmer", h_save);
     wifi_provision_add_post_handler("/alarmer/slett", h_delete);

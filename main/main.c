@@ -844,6 +844,10 @@ static void auto_rotate_timer_cb(lv_timer_t *t)
     if (now - s_last_touch_ms < (uint32_t)g_cfg->auto_idle_min * 60000u || s_nav != NULL) {
         return;
     }
+    /* An alarm ringing: its Slumre and Stopp stay. */
+    if (alarm_ringing()) {
+        return;
+    }
     /* Nobody's watching at night: stay put (and fetch for one screen only). */
     if (s_night_dim && g_cfg->auto_night_pause) {
         return;
@@ -937,6 +941,21 @@ static void screen_go(int want)
         if (want != g_view_index) {
             view_switch(want, false);
         }
+        esp_lv_adapter_unlock();
+    }
+}
+
+void app_alarm_wake(void)
+{
+    int idx = -1;
+    for (int i = 0; i < s_stop_count && idx < 0; i++) {
+        idx = s_stops[i].kind == STOP_ALARM ? i : -1;
+    }
+    if (idx >= 0) {
+        screen_go(idx);
+    } else if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        s_last_touch_ms = lv_tick_get();
+        backlight(true);
         esp_lv_adapter_unlock();
     }
 }
@@ -1169,12 +1188,54 @@ static void build_ui(lv_obj_t *screen)
     lv_label_set_text(g_status_label, "Kobler til WiFi...");
 }
 
+/* The setup portal's corner: a QR code of the user guide's address, for
+ * one setting up a display they were given (adapter lock held). */
+static void setup_guide_qr(bool show)
+{
+    static lv_obj_t *box;
+    if (box == NULL && show) {
+        char url[APP_CONFIG_OTA_URL_MAX + 8];
+        app_config_guide_url(g_cfg->ota_url, url, sizeof(url));
+        if (url[0] == '\0') {
+            return;
+        }
+        lv_obj_t *top = lv_layer_top();
+        box = lv_obj_create(top);
+        lv_obj_remove_style_all(box);
+        lv_obj_set_size(box, 172, 200);
+        lv_obj_align(box, LV_ALIGN_BOTTOM_RIGHT, -12, -12);
+        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(box, lv_color_white(), 0);
+        lv_obj_set_style_radius(box, 8, 0);
+        lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *qr = lv_qrcode_create(box);
+        lv_qrcode_set_size(qr, 148);
+        lv_qrcode_set_dark_color(qr, lv_color_black());
+        lv_qrcode_set_light_color(qr, lv_color_white());
+        lv_qrcode_update(qr, url, strlen(url));
+        lv_obj_align(qr, LV_ALIGN_TOP_MID, 0, 12);
+        lv_obj_t *l = lv_label_create(box);
+        lv_obj_set_style_text_color(l, lv_color_black(), 0);
+        lv_label_set_text(l, "Brukerveiledning");
+        lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -8);
+        ESP_LOGI(TAG, "Setup: the guide at %s", url);
+    }
+    if (box != NULL) {
+        if (show) {
+            lv_obj_clear_flag(box, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
 /* Shown on the status label while wifi_provision works (connecting, or the
- * setup-portal instructions). */
+ * setup-portal instructions, with the guide's QR code). */
 static void provision_status_cb(const char *msg)
 {
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         lv_label_set_text(g_status_label, msg);
+        setup_guide_qr(strncmp(msg, "Oppsett:", 8) == 0);
         esp_lv_adapter_unlock();
     }
 }
@@ -1210,7 +1271,8 @@ static void night_timer_cb(lv_timer_t *t)
 {
     (void)t;
     nightly_housekeeping();
-    if (s_night_dim && g_cfg->night_off && s_backlight_on && lv_tick_get() - s_last_touch_ms > g_cfg->night_wake_min * 60u * 1000u) {
+    if (s_night_dim && g_cfg->night_off && s_backlight_on && !alarm_ringing() &&
+        lv_tick_get() - s_last_touch_ms > g_cfg->night_wake_min * 60u * 1000u) {
         backlight(false);
     }
     const diag_net_t net = diag_net_state();

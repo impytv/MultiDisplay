@@ -26,6 +26,9 @@ void alarm_enter(void);
 /* Weather task: send a button's test or stop, and show the alarms; the ms
  * to the next poll. */
 uint32_t alarm_poll(int for_view);
+/* Whether an alarm's ring is on show with Slumre and Stopp (LVGL context):
+ * the rotation and the night switch-off wait. */
+bool alarm_ringing(void);
 /* A touch at x, y (LVGL context): true if it was a button. */
 bool alarm_tap(int x, int y);
 

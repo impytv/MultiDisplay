@@ -2205,7 +2205,7 @@ static void start_web_server(void)
     /* The stack stays in internal RAM (the default task_caps): the update
      * and restore handlers call the OTA functions, which memory-map flash
      * and assert on a PSRAM stack (see main.c, yr_weather). */
-    config.max_uri_handlers = 48; /* room for a few more than are registered */
+    config.max_uri_handlers = 56; /* room for a few more than are registered */
     config.lru_purge_enable = true;
     config.uri_match_fn = httpd_uri_match_wildcard;
     /* lwIP has 16 sockets (sdkconfig); the server takes these and 3 of its

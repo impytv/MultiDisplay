@@ -8,7 +8,9 @@
 #include "nvs.h"
 
 #define ALARM_NVS_NS  "alarm"
-#define ALARM_NVS_KEY "list"
+#define ALARM_NVS_KEY "list2"
+#define ALARM_NVS_KEY_V1 "list" /* 1.43: without the fade-in and the skip */
+#define ALARM_NVS_PAUSE "pause"
 #define ALARM_DAYS_AHEAD 15 /* two weeks and a day: every other week's next is in it */
 
 static const char *const DAY_NAME[7] = { "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "l\xC3\xB8rdag",
@@ -34,6 +36,7 @@ bool alarm_valid(const alarm_t *a)
 {
     return a->hour < 24 && a->minute < 60 && (a->days & ALARM_ALL_DAYS) != 0 && (a->days & ~ALARM_ALL_DAYS) == 0 &&
            (a->every == 1 || a->every == 2) && a->parity <= 1 && a->volume >= 1 && a->volume <= 100 &&
+           a->vol_start >= 1 && a->vol_start <= 100 && a->fade_s <= ALARM_FADE_MAX &&
            a->on <= 1 && strnlen(a->room, ALARM_ROOM_MAX) > 0 && strnlen(a->room, ALARM_ROOM_MAX) < ALARM_ROOM_MAX &&
            key_ok(a->radio, ALARM_RADIO_MAX);
 }
@@ -98,6 +101,37 @@ time_t alarm_next(const alarm_t *a, time_t after)
     return 0;
 }
 
+int32_t alarm_day_of(time_t t)
+{
+    return (int32_t)local_day(t);
+}
+
+bool alarm_left_out(const alarm_t *a, time_t t, int32_t pause_day)
+{
+    return (a->skip_at != 0 && (time_t)a->skip_at == t) || (pause_day > 0 && local_day(t) <= pause_day);
+}
+
+time_t alarm_next_ring(const alarm_t *a, time_t after, int32_t pause_day)
+{
+    if (pause_day > 0 && local_day(after) <= pause_day) {
+        /* From the pause's end: its last day's 23:59:59. */
+        int y, m, d;
+        civil_from_days(pause_day, &y, &m, &d);
+        struct tm t = { .tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d, .tm_hour = 23, .tm_min = 59,
+                        .tm_sec = 59, .tm_isdst = -1 };
+        const time_t end = mktime(&t);
+        after = end > after ? end : after;
+    }
+    for (int k = 0; k < 3; k++) { /* at most the skipped one in the way */
+        const time_t t = alarm_next(a, after);
+        if (t == 0 || !alarm_left_out(a, t, pause_day)) {
+            return t;
+        }
+        after = t;
+    }
+    return 0;
+}
+
 void alarm_days_text(uint8_t days, char *out, size_t len)
 {
     days &= ALARM_ALL_DAYS;
@@ -133,6 +167,13 @@ void alarm_days_text(uint8_t days, char *out, size_t len)
     }
 }
 
+/* As 1.43 saved them. */
+typedef struct {
+    uint8_t on, hour, minute, days, every, parity, volume, pad;
+    char room[ALARM_ROOM_MAX];
+    char radio[ALARM_RADIO_MAX];
+} alarm_v1_t;
+
 int alarm_load(alarm_t *a)
 {
     nvs_handle_t h;
@@ -140,10 +181,27 @@ int alarm_load(alarm_t *a)
         return 0;
     }
     alarm_t got[ALARM_MAX];
-    size_t len = sizeof(got);
+    size_t len = sizeof(got), count = 0;
+    const esp_err_t found = nvs_get_blob(h, ALARM_NVS_KEY, got, &len);
+    if (found == ESP_OK) {
+        count = len % sizeof(alarm_t) == 0 ? len / sizeof(alarm_t) : 0; /* 1 byte: none */
+    } else if (found == ESP_ERR_NVS_NOT_FOUND) {
+        alarm_v1_t old[ALARM_MAX];
+        len = sizeof(old);
+        if (nvs_get_blob(h, ALARM_NVS_KEY_V1, old, &len) == ESP_OK && len % sizeof(alarm_v1_t) == 0) {
+            count = len / sizeof(alarm_v1_t);
+            for (size_t i = 0; i < count; i++) {
+                got[i] = (alarm_t){ .on = old[i].on, .hour = old[i].hour, .minute = old[i].minute,
+                                    .days = old[i].days, .every = old[i].every, .parity = old[i].parity,
+                                    .volume = old[i].volume, .vol_start = old[i].volume };
+                memcpy(got[i].room, old[i].room, sizeof(got[i].room));
+                memcpy(got[i].radio, old[i].radio, sizeof(got[i].radio));
+            }
+        }
+    }
     int n = 0;
-    if (nvs_get_blob(h, ALARM_NVS_KEY, got, &len) == ESP_OK && len % sizeof(alarm_t) == 0) {
-        for (size_t i = 0; i < len / sizeof(alarm_t); i++) {
+    {
+        for (size_t i = 0; i < count; i++) {
             got[i].room[ALARM_ROOM_MAX - 1] = '\0';
             got[i].radio[ALARM_RADIO_MAX - 1] = '\0';
             if (alarm_valid(&got[i])) {
@@ -162,9 +220,39 @@ esp_err_t alarm_save(const alarm_t *a, int n)
     if (err != ESP_OK) {
         return err;
     }
-    err = n > 0 ? nvs_set_blob(h, ALARM_NVS_KEY, a, (size_t)n * sizeof(alarm_t)) : nvs_erase_key(h, ALARM_NVS_KEY);
+    /* None as one byte, not as no key: the key there means 1.43's list
+     * (left for a firmware rolled back to it) is not read again. */
+    static const uint8_t none = 0;
+    err = n > 0 ? nvs_set_blob(h, ALARM_NVS_KEY, a, (size_t)n * sizeof(alarm_t))
+                : nvs_set_blob(h, ALARM_NVS_KEY, &none, 1);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    return err;
+}
+
+int32_t alarm_pause_load(void)
+{
+    nvs_handle_t h;
+    int32_t day = 0;
+    if (nvs_open(ALARM_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_i32(h, ALARM_NVS_PAUSE, &day);
+        nvs_close(h);
+    }
+    return day > 0 ? day : 0;
+}
+
+esp_err_t alarm_pause_save(int32_t day)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(ALARM_NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = day > 0 ? nvs_set_i32(h, ALARM_NVS_PAUSE, day) : nvs_erase_key(h, ALARM_NVS_PAUSE);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
-        err = ESP_OK; /* nothing to erase */
+        err = ESP_OK;
     }
     if (err == ESP_OK) {
         err = nvs_commit(h);
@@ -195,6 +283,8 @@ cJSON *alarm_to_json(const alarm_t *a, int n)
         cJSON_AddNumberToObject(o, "every_weeks", a[i].every);
         cJSON_AddNumberToObject(o, "week_parity", a[i].parity);
         cJSON_AddNumberToObject(o, "volume", a[i].volume);
+        cJSON_AddNumberToObject(o, "start_volume", a[i].vol_start);
+        cJSON_AddNumberToObject(o, "fade_s", a[i].fade_s);
         cJSON_AddStringToObject(o, "room", a[i].room);
         cJSON_AddStringToObject(o, "radio", a[i].radio);
         cJSON_AddItemToArray(list, o);
@@ -242,6 +332,9 @@ int alarm_from_json(const cJSON *json, alarm_t *a, char *err, size_t err_len)
                   num(o, "every_weeks", 1, 2, &every) && num(o, "volume", 1, 100, &volume) &&
                   str(o, "room", x.room, sizeof(x.room)) && str(o, "radio", x.radio, sizeof(x.radio));
         num(o, "week_parity", 0, 1, &parity);
+        int vol_start = -1, fade = 0; /* not in a 1.43 backup: the volume at once */
+        num(o, "start_volume", 1, 100, &vol_start);
+        num(o, "fade_s", 0, ALARM_FADE_MAX, &fade);
         const cJSON *d;
         cJSON_ArrayForEach(d, days)
         {
@@ -257,6 +350,8 @@ int alarm_from_json(const cJSON *json, alarm_t *a, char *err, size_t err_len)
         x.every = (uint8_t)every;
         x.parity = (uint8_t)parity;
         x.volume = (uint8_t)volume;
+        x.vol_start = (uint8_t)(vol_start > 0 ? vol_start : volume);
+        x.fade_s = (uint16_t)fade;
         if (!ok || !alarm_valid(&x)) {
             snprintf(err, err_len, "Alarm %d i filen er ikke hel.", n + 1);
             return -1;

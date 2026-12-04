@@ -62,6 +62,19 @@ Espressif `303a:1001`. The other port goes through a CH343 serial chip
 with "No serial data received". If the native port doesn't show up, hold
 BOOT while plugging it in to start the board in download mode.
 
+A new display, or one to give away, is made ready in one go - it waits
+for the board, checks it is an ESP32-S3 with 16 MB, asks before erasing
+everything (old firmware, WiFi, passwords), writes the firmware and the
+coastline data, and says if the board is still waiting in download mode
+(then release BOOT and press RESET):
+
+```bash
+python3 scripts/flash_new_display.py [--port /dev/ttyACM0] [--yes]
+```
+
+The setup screen of a display without WiFi shows a QR code of the user
+guide (`bruk/` on the update site), for whoever sets it up.
+
 ### Updating over WiFi
 
 After the first USB flash, new firmware can go over WiFi. Upload
@@ -87,7 +100,9 @@ The display can fetch new firmware by itself from an update site on the
 home network (see `docs/auto-update-plan.md` for the design).
 
 - **On the display:** the setup page's **Vedlikehold → Programvareoppdatering** section has the
-  update address (default `http://192.168.0.119:8070/manifest.json`) and
+  update address (default `https://multidisplay.erlandsen.dev/manifest.json`,
+  the update site through its tunnel, so a display works anywhere; at home
+  `http://192.168.0.119:8070/manifest.json` also does) and
   **Installer ny programvare automatisk** (off by default). **Sjekk kl.**
   and **Og deretter hver (timer)** set when the display checks: at that
   local time and every so many hours from it (03:30 every 24 hours by
@@ -1120,10 +1135,18 @@ page), the days of the week, **Hver uke** or every other week - **med
 denne uken** or **med neste uke**, with their week numbers - the channel
 (any of the built-in radio channels, not only those chosen for the Sonos
 picker), the room (from the rooms the display has found; the page looks
-for them if it knows none yet) and the volume (1-100). Saving writes NVS
+for them if it knows none yet) and the volume (1-100): **Straks**, or
+rising from a **Startvolum** to the **Sluttvolum** over 30 s to 30 min
+(the weather task sets it every 3 s). Saving writes NVS
 (namespace `alarm`) at once, no restart; each form carries the list's
 generation, so one changed in another browser meanwhile is refused. The form for a new one is folded under **Legg til en alarm**
 (open when there are none), so it isn't taken for a saved alarm.
+
+**Hopp over neste** under an alarm leaves out its next ring (and **Ikke
+hopp over likevel** takes that back); the skipped time is kept with the
+alarm, so it lapses by itself once past, or if the time is changed.
+**Pause** at the top stops all of them up to and including a date (a
+holiday); the next ring shown is then the first after it.
 
 Every other week alternates on the weeks counted from 1970, not on the
 ISO week number, so it keeps alternating across New Year (2026 has a week
@@ -1141,11 +1164,18 @@ restart, alarms due in the last three minutes still ring; the time last
 looked is kept over a restart in RTC memory, so none rings twice. The
 alarms ring whether the screen below is shown or not.
 
+A ring lights the display, as a touch does (also at night, for the
+night-wake minutes), and shows the alarm screen if it is one of the
+screens, with a panel over the cards: the time, the channel and the room,
+and two big buttons, **Slumre 9 min** (stops it, and rings it again nine
+minutes later, fade-in and all) and **Stopp**. While snoozed, the card
+says "Slumrer til 06:39" and its button **Stopp** calls the snooze off.
+
 The alarm screen (**Andre skjermer → Alarmer**: **Vis alarmene**, **i
 automatisk bytte**; one screen, after the pictures) lists them: the time,
 the days, the channel, the room and the volume, and when each next rings
-(or "Av"). **Test** starts the channel in the room at the volume, as the
-alarm would; the button then reads **Stopp** (for an hour, or till
+(or "Av"). **Test** starts the channel in the room at the (end) volume,
+without the fade-in; the button then reads **Stopp** (for an hour, or till
 pressed), as it does after an alarm has rung. What went wrong, if anything
 ("Fant ikke høyttaleren ..."), shows at the top for 15 s.
 
@@ -1153,8 +1183,11 @@ The scheduling is plain C (`components/alarm_sched.c`), tested on the host;
 the page, the ringing and the screen are `main/alarm.c`. In backups:
 `alarm_screen.show`, `alarm_screen.rotate`, and `alarms` - a list of
 `{on, time: "06:30", days: [1-7, Monday 1], every_weeks: 1|2,
-week_parity, volume, room, radio}`; a backup without `alarms` keeps those
-there are.
+week_parity, volume, start_volume, fade_s, room, radio}` (a 1.43 backup,
+without the last two, gives the volume at once); a backup without
+`alarms` keeps those there are. A skip and the pause are not in backups.
+Alarms saved by 1.43 (NVS key `list`) are read and saved anew under
+`list2`.
 
 ### Downloads kept on the memory card
 
@@ -1301,8 +1334,7 @@ fetched again at most once a minute while the page is open. Under the screens,
 på** and lights it (as does pressing a screen). The setup page is a link
 away, at **`/oppsett`**, as are the alarms (**Alarmer**, see [Alarms](#alarms)), and so is the usage guide (**Brukerveiledning**):
 `bruk/` on the update site, next to the manifest of the display's update
-address (`http://192.168.0.119:8070/bruk/` for the default), so a display
-updating through the tunnel links to the guide there. **Vis navigasjonssiden** under **Vedlikehold →
+address (`https://multidisplay.erlandsen.dev/bruk/` for the default). **Vis navigasjonssiden** under **Vedlikehold →
 Navigasjonsside** turns it off, and / is then the setup page (per display,
 so not in settings backups).
 
@@ -1312,8 +1344,7 @@ left empty). **Send feilmeldingen** gives the screenshot (packed as a PNG
 by the browser), the text and the screen on show to the display
 (`POST /feil`, `main/report.c`), which puts its own `/status` and `/log`
 with them, signs the whole and sends it to `feil/` on the update site,
-beside the guide (`http://192.168.0.119:8070/feil/` for the default, the
-tunnel's address for a display updating through it). The button is there
+beside the guide (`https://multidisplay.erlandsen.dev/feil/` for the default). The button is there
 when the update address is an `http://` or `https://` one.
 
 The signature is ECDSA P-256 with a key the display makes the first time
