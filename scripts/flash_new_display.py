@@ -63,12 +63,26 @@ def find_chip(port_arg):
     sys.exit("Fant ingen skjerm på USB.")
 
 
+def wait_port(port, seconds=30):
+    """The board goes off USB for a moment after each write (it restarts)."""
+    end = time.time() + seconds
+    while not os.path.exists(port) and time.time() < end:
+        time.sleep(0.2)
+    time.sleep(1)
+
+
 def idf(port, target):
     say(f"idf.py {target} ...")
-    r = subprocess.run(["idf.py", "-p", port, target], cwd=ROOT, capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.stderr.write(r.stdout[-3000:] + r.stderr[-3000:])
-        sys.exit(f"idf.py {target} feilet.")
+    env = dict(os.environ, ESPPORT=port)  # coast-flash's own target reads the port from here
+    for attempt in (1, 2):
+        wait_port(port)
+        r = subprocess.run(["idf.py", "-p", port, target], cwd=ROOT, capture_output=True, text=True, env=env)
+        if r.returncode == 0:
+            return
+        if attempt == 1:
+            say(f"idf.py {target} feilet, prøver igjen ...")
+    sys.stderr.write(r.stdout[-3000:] + r.stderr[-3000:])
+    sys.exit(f"idf.py {target} feilet.")
 
 
 def main():
@@ -97,7 +111,9 @@ def main():
     esptool(port, "chip_id", before="no_reset", after="hard_reset")
     time.sleep(3)
     still = any(esptool(p, "chip_id", before="no_reset") for p in ports())
-    ssid = "Værtavla-" + "".join(mac.split(":")[-2:]).upper() if mac else "Værtavla-...."
+    # The setup network is named from the WiFi access point's MAC, the
+    # chip's own plus one.
+    ssid = f"Værtavla-{(int(mac.replace(':', ''), 16) + 1) & 0xFFFF:04X}" if mac else "Værtavla-...."
     if still:
         say("Skrevet, men den venter fortsatt i nedlastingsmodus: slipp BOOT og trykk RESET (eller ta ut og sett i USB).")
     say(f"Ferdig. Skjermen starter i oppsett: koble til WiFi «{ssid}» og åpne http://192.168.4.1/ .")

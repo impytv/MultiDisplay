@@ -1564,7 +1564,7 @@ Review of the nickname change and the service, for security and speed
 - [x] **217. "Hopp over neste" per alarm, and a pause for all of them up
   to a date.**
 - [x] **218. One command to flash a new display**
-  (`scripts/flash_new_display.py`).
+  (`scripts/flash_new_display.py`; 1.44.0 fixed it to wait for the board after each write, which restarts it, and to name the setup network from the access point's MAC).
 - [x] **219. A QR code of the user guide on the setup screen.**
 - [x] **220. Tests for veg.py** (`server/veg/test_veg.py`, run in the
   container).
