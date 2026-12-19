@@ -601,8 +601,17 @@ def parse_travel(data):
     return {k: v for k, v in out.items() if "s" in v}
 
 
+def nonempty(table):
+    """A daily table, or ValueError if it is empty: Vegvesen has answered
+    with none during an outage, which would have stood for TABLE_S; the
+    refresher keeps the one it has and tries again after RETRY_S."""
+    if not table:
+        raise ValueError("empty table")
+    return table
+
+
 def set_routes(data):
-    Data.routes = parse_routes(data)
+    Data.routes = nonempty(parse_routes(data))
     return len(Data.routes)
 
 
@@ -698,12 +707,12 @@ def travel_near(lat, lon, km, now=None):
 
 
 def set_cameras(data):
-    Data.cameras = parse_cameras(data)
+    Data.cameras = nonempty(parse_cameras(data))
     return len(Data.cameras)
 
 
 def set_sites(data):
-    Data.sites = parse_weather_sites(data)
+    Data.sites = nonempty(parse_weather_sites(data))
     return len(Data.sites)
 
 

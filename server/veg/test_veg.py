@@ -97,6 +97,16 @@ class Situations(unittest.TestCase):
         self.assertIsNotNone(veg.message_at(sits["b"], T0))
 
 
+class Tables(unittest.TestCase):
+    def test_empty_table_kept_old(self):
+        # Vegvesen answered GetCCTVSiteTable with no cameras in an outage.
+        old = {"1": {"id": "1"}}
+        with mock.patch.object(veg.Data, "cameras", old):
+            with self.assertRaises(ValueError):
+                veg.set_cameras(b"<d2LogicalModel/>")
+            self.assertIs(veg.Data.cameras, old)
+
+
 class Merge(unittest.TestCase):
     def test_delta_and_full(self):
         _, old = veg.parse_situations(reply({"a": record(end=T0 + 60), "b": record(end=T0 + 60)}))

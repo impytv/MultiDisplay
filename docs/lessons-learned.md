@@ -773,3 +773,14 @@ could fail. It now decodes in place under the adapter lock (tens of ms)
 and gives the buffer back on other screens (`road_release`).
 *Lesson:* read `psram_ledig` and `psram_lavest` on the real display
 before choosing a double buffer; 8 MB on the chip is not 8 MB to spare.
+
+### An empty answer in an outage stood for a day (veg, 2026-12-19)
+
+During a Vegvesen outage just after midnight, GetCCTVSiteTable answered
+once with no cameras. The veg service took that as the new list and,
+the table being fetched only every 24 hours, every traffic screen was
+without its camera for the day. A daily table that parses to nothing is
+now a failure (`nonempty` in veg.py): the old one is kept and it is
+tried again after a minute.
+*Lesson:* a source fetched seldom must not replace good data with an
+empty answer; treat empty as an error unless empty is a real state.
