@@ -1641,3 +1641,19 @@ Review of the nickname change and the service, for security and speed
   follows its alarm when the list changes; `draw_text_wrap`'s ".." only when
   the first lines fit its buffer. Logging browsers out once at the password's
   hashing is accepted.
+
+## Found while making the page about Værtavla (December 2026)
+
+- [ ] **240. The rain radar's error runs off the screen.** "Kunne ikke hente
+  nedbør. Prøver igjen..." is drawn from the legend's column at about
+  x 400 and is cut at the right edge ("Prøver igjen" half gone); it needs
+  `draw_text_fit` or a wrap in the legend's width.
+- [ ] **241. PSRAM after every screen in a row.** Going through all 24
+  screens of the home display at about 17 s each, 7 minutes after a start
+  (`/screen?vis=N`, a screenshot of each), took free PSRAM's low point to
+  39 KB; the kept images were given back twice, and the rain radar then
+  failed with "Out of memory growing response buffer to 262144" and a
+  truncated PNG, failed again 30 s later and only showed rain after about
+  a minute and a half (the radar map stayed empty meanwhile). Look at what each
+  screen keeps after it is left (satellite, ISS map, traffic camera, covers)
+  and whether the radar should give back the others' images before it asks.

@@ -25,10 +25,14 @@ services:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       # Calendar feeds straight from the repo, so an edit is live at once.
       - ./kalender:/usr/share/nginx/html/kalender:ro
-      # The assembly and usage guides, likewise; each needs an empty folder of
-      # its name in the site folder to mount onto.
+      # The assembly and usage guides and the page about Værtavla, likewise;
+      # each needs an empty folder of its name in the site folder to mount onto.
       - ./montering:/usr/share/nginx/html/montering:ro
       - ./bruk:/usr/share/nginx/html/bruk:ro
+      - ./om:/usr/share/nginx/html/om:ro
+      # Single pictures to link to (multidisplay.erlandsen.dev/bilder/...), not
+      # used by the displays; likewise mounted onto an empty folder.
+      - ./bilder:/usr/share/nginx/html/bilder:ro
       # Where Spotify sends a display's login back to (main/spotify.c).
       - ./spotify:/usr/share/nginx/html/spotify:ro
       # The displays' update checks (nginx.conf, "checks"), for the sharing

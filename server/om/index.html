@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="no">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Værtavla – været og dagen på én skjerm</title>
+<meta name="description" content="Værtavla er en berøringsskjerm for benken eller veggen med værvarsel, nedbørsradar, avganger, kalender, musikk, fly, skip og nordlys.">
+<style>
+:root{--bg:#f6f6f4;--fg:#222;--muted:#666;--line:#ddd;--card:#fff;--accent:#2d5a86;--hero1:#10202f;--hero2:#1d4466}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#eee;--muted:#a0a0a5;--line:#333;--card:#26262a;--accent:#7fb0e0;--hero1:#0b1520;--hero2:#16334d}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{font-family:system-ui,sans-serif;line-height:1.55;margin:0;background:var(--bg);color:var(--fg)}
+a{color:var(--accent)}
+.wrap{max-width:68rem;margin:0 auto;padding:0 1.2rem}
+h1,h2,h3{line-height:1.2}
+h2{font-size:1.7rem;margin:0 0 .4rem}
+h3{font-size:1.1rem;margin:0 0 .3rem}
+section{padding:3.5rem 0 1rem}
+.lead{color:var(--muted);max-width:44rem;margin:0 0 1.6rem;font-size:1.05rem}
+
+/* Top bar and hero */
+.top{background:var(--hero1);color:#dfe8f1}
+.top .wrap{display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap;padding-top:.7rem;padding-bottom:.7rem;font-size:.95rem}
+.top a{color:#dfe8f1;text-decoration:none}
+.top a:hover{text-decoration:underline}
+.top .brand{font-weight:700;margin-right:auto;font-size:1.05rem}
+.hero{background:linear-gradient(160deg,var(--hero1),var(--hero2));color:#fff;padding:2.5rem 0 3.5rem}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:2.5rem;align-items:center}
+.hero h1{font-size:3rem;margin:0 0 .3rem;letter-spacing:-.01em}
+.hero .tag{font-size:1.35rem;color:#bcd3e8;margin:0 0 1.1rem}
+.hero p{color:#dfe8f1}
+.btns{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1.4rem}
+.btn{display:inline-block;padding:.6rem 1.1rem;border-radius:.5rem;text-decoration:none;font-weight:600;border:1px solid #7fb0e0;color:#fff}
+.btn.main{background:#f0a43a;border-color:#f0a43a;color:#1b1b1b}
+.btn:hover{filter:brightness(1.1)}
+
+/* The display, drawn around a picture or a video */
+.device{background:#0c0c0d;border-radius:1.1rem;padding:3.4% 3.4% 3.4%;box-shadow:0 1.4rem 3rem rgba(0,0,0,.35),inset 0 0 0 1px #2b2b2e;position:relative}
+.device img,.device video{display:block;width:100%;aspect-ratio:5/3;border-radius:.2rem;background:#222;object-fit:cover}
+.device.small{border-radius:.7rem;padding:3%}
+.stand{width:46%;height:.9rem;margin:0 auto;background:linear-gradient(#1a1a1c,#0c0c0d);border-radius:0 0 .6rem .6rem;opacity:.85}
+
+/* Feature tiles */
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:.7rem;padding:1.1rem 1.2rem}
+.tile .ico{color:var(--accent);display:block;margin-bottom:.5rem}
+.tile p{margin:.2rem 0 0;color:var(--muted)}
+
+/* Videos */
+.videos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.6rem 1.4rem}
+.videos figure{margin:0}
+.videos figcaption{margin-top:.7rem}
+.videos figcaption b{display:block;font-size:1.05rem}
+.videos figcaption span{color:var(--muted);font-size:.95rem}
+
+/* Screen gallery */
+.group{margin:2.2rem 0 0}
+.group > h3{font-size:1.25rem;margin-bottom:.8rem;padding-bottom:.3rem;border-bottom:2px solid var(--accent);display:inline-block}
+.shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.4rem 1.2rem}
+.shots figure{margin:0}
+.shots img{width:100%;aspect-ratio:5/3;display:block;border-radius:.45rem;border:1px solid var(--line);cursor:zoom-in;background:var(--line)}
+.shots figcaption{margin-top:.5rem;font-size:.93rem}
+.shots figcaption b{display:block;font-size:1rem;margin-bottom:.1rem}
+.shots figcaption span{color:var(--muted)}
+.more{font-size:.9rem;white-space:nowrap}
+
+/* Steps */
+.steps{counter-reset:s;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;padding:0;list-style:none}
+.steps li{background:var(--card);border:1px solid var(--line);border-radius:.7rem;padding:1.1rem 1.2rem;counter-increment:s}
+.steps li::before{content:counter(s);display:inline-flex;align-items:center;justify-content:center;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--accent);color:var(--bg);font-weight:700;margin-bottom:.6rem}
+.steps p{margin:.2rem 0 0;color:var(--muted)}
+
+/* Sources */
+.sources{columns:2;column-gap:2.5rem;padding-left:1.2rem}
+.sources li{margin:.25rem 0;break-inside:avoid}
+
+footer{margin-top:3.5rem;padding:1.6rem 0 2.4rem;border-top:1px solid var(--line);color:var(--muted);font-size:.93rem}
+footer a{margin-right:1rem}
+
+dialog{border:0;padding:0;background:transparent;max-width:96vw;max-height:96vh}
+dialog::backdrop{background:rgba(0,0,0,.85)}
+dialog img{max-width:96vw;max-height:88vh;display:block;border-radius:.3rem}
+dialog p{color:#eee;margin:.5rem 0 0;font-size:.95rem;text-align:center}
+
+@media (max-width:60rem){
+  .hero .wrap{grid-template-columns:1fr}
+  .tiles,.shots{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:40rem){
+  .hero h1{font-size:2.4rem}
+  .tiles,.shots,.videos,.steps{grid-template-columns:1fr}
+  .sources{columns:1}
+  .top .wrap{gap:.8rem}
+}
+</style>
+
+<header class="top"><div class="wrap">
+<a class="brand" href="./">Værtavla</a>
+<a href="#skjermbilder">Skjermbilder</a>
+<a href="#video">Video</a>
+<a href="#i-gang">Kom i gang</a>
+<a href="../bruk/">Bruksanvisning</a>
+</div></header>
+
+<div class="hero"><div class="wrap">
+<div>
+<h1>Værtavla</h1>
+<p class="tag">Været, dagen og huset på én skjerm.</p>
+<p>Værtavla er en berøringsskjerm på sju tommer som står på benken eller henger på veggen.
+Den viser det du ellers sjekker på telefonen: været for stedene du bryr deg om, når bussen går,
+hva som spilles i stua og om det er verdt å gå ut og se etter nordlys.</p>
+<p>Alt hentes over WiFi, og når ingen bruker den, blar den selv gjennom skjermbildene.</p>
+<div class="btns">
+<a class="btn main" href="#video">Se den i bruk</a>
+<a class="btn" href="#skjermbilder">Alle skjermbildene</a>
+</div>
+</div>
+<div>
+<div class="device"><video src="media/runde.mp4" poster="media/runde.jpg" autoplay muted loop playsinline preload="metadata" aria-label="Værtavla blar gjennom skjermbildene sine"></video></div>
+<div class="stand"></div>
+</div>
+</div></div>
+
+<main class="wrap">
+
+<section id="kort">
+<h2>Kort fortalt</h2>
+<p class="lead">Velg opptil fem steder og hvilke skjermbilder hvert av dem skal ha. Resten ordner skjermen selv.</p>
+<div class="tiles">
+<div class="tile"><svg class="ico" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v1.5M3.6 5.6l1 1M2 10h1.5M12.4 5.6l-1 1"/><path d="M5.5 11a3 3 0 0 1 5.6-2"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A2.8 2.8 0 0 0 9 19z"/></svg><h3>Været, ordentlig</h3>
+<p>Varsel fra Yr for to døgn og en uke, nedbørsradar, satellittbilder, farevarsler fra Meteorologisk institutt og NVE, luft, pollen, tidevann og nordlys.</p></div>
+<div class="tile"><svg class="ico" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><h3>Hverdagen</h3>
+<p>En stor klokke med temperaturen ute, kalender med helligdager, bursdager og avtaler, sanntidsavganger fra Entur og trafikken på veien.</p></div>
+<div class="tile"><svg class="ico" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><h3>Musikk i huset</h3>
+<p>Se og styr det som spilles på Sonos og Spotify, sett radioen på pause, og la en alarm vekke deg med radio som øker sakte i volum.</p></div>
+<div class="tile"><svg class="ico" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 4.5c0-1 .7-2 1.5-2s1.5 1 1.5 2V9l8 4.5V16l-8-2.5V18l2.5 2v1.5L12 20.5l-4 1V20l2.5-2v-4.5L2.5 16v-2.5l8-4.5z"/></svg><h3>Det som rører seg</h3>
+<p>Fly i lufta, skip på sjøen og romstasjonen ISS, tegnet inn på kart rundt stedet ditt mens de beveger seg.</p></div>
+<div class="tile"><svg class="ico" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg><h3>Egne bilder</h3>
+<p>Sett inn et minnekort, så viser den bildene dine. Bildene kan deles med skjermene til resten av familien.</p></div>
+<div class="tile"><svg class="ico" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.5 4.5L21 15"/><path d="M21 20v-5h-5"/></svg><h3>Alltid oppdatert</h3>
+<p>Skjermen ser etter ny programvare og kan installere den av seg selv. Programvaren er signert, så skjermen godtar bare vår.</p></div>
+</div>
+</section>
+
+<section id="video">
+<h2>Se den i bruk</h2>
+<p class="lead">Opptak rett fra skjermen. Nedbørsradaren går i riktig fart, flyene og romstasjonen er spolt fram.</p>
+<div class="videos">
+<figure><div class="device small"><video src="media/nedbor.mp4" poster="media/nedbor.jpg" muted loop playsinline controls preload="none" data-auto aria-label="Nedbørsradaren spiller av den siste timen"></video></div>
+<figcaption><b>Nedbørsradaren</b><span>Den siste timen spilles av i bilder med fem minutters mellomrom, så du ser hvor byga er på vei.</span></figcaption></figure>
+<figure><div class="device small"><video src="media/fly.mp4" poster="media/fly.jpg" muted loop playsinline controls preload="none" data-auto aria-label="Fly rundt Oslo, spolt fram"></video></div>
+<figcaption><b>Fly i lufta</b><span>Fire minutter med flyene innen 50 km fra Oslo, spilt av 30 ganger fortere. Ambulanse- og politihelikoptre er merket i tabellen.</span></figcaption></figure>
+<figure><div class="device small"><video src="media/iss.mp4" poster="media/iss-video.jpg" muted loop playsinline controls preload="none" data-auto aria-label="Romstasjonen ISS beveger seg over kartet, spolt fram"></video></div>
+<figcaption><b>Romstasjonen ISS</b><span>Tolv minutter på seks sekunder. Romstasjonen går rundt jorda på halvannen time, og ringen viser hvor den kan ses fra.</span></figcaption></figure>
+<figure><div class="device small"><video src="media/runde.mp4" poster="media/runde.jpg" muted loop playsinline controls preload="none" aria-label="En runde gjennom skjermbildene"></video></div>
+<figcaption><b>En runde gjennom skjermbildene</b><span>Slik blar skjermen når ingen bruker den. Hvor lenge hvert skjermbilde står, velger du selv.</span></figcaption></figure>
+</div>
+</section>
+
+<section id="skjermbilder">
+<h2>Skjermbildene</h2>
+<p class="lead">Trykk på høyre halvdel av skjermen for neste skjermbilde og venstre for forrige, eller sveip opp for en meny med alle.
+Trykk på et bilde her for å se det større.</p>
+
+<div class="group">
+<h3>Vær</h3>
+<div class="shots">
+<figure><img src="media/vaer-kvaloysletta.jpg" alt="Værvarselet for Kvaløysletta i mørketiden" loading="lazy"><figcaption><b>Vær</b><span>Yr-varselet for to døgn med temperatur, nedbør og vind. Farevarsler fra Meteorologisk institutt og NVE står øverst, og i mørketiden hvor lenge det er til sola er tilbake. <a class="more" href="../bruk/#vaer">Les mer</a></span></figcaption></figure>
+<figure><img src="media/uke-nittedal.jpg" alt="Sju dager med vær i Nittedal" loading="lazy"><figcaption><b>Uke</b><span>Sju dager med høyeste og laveste temperatur, nedbør og sterkeste vind. <a class="more" href="../bruk/#uke">Les mer</a></span></figcaption></figure>
+<figure><img src="media/oversikt.jpg" alt="Oversikt over været for fem steder" loading="lazy"><figcaption><b>Oversikt</b><span>Alle stedene på én skjerm, seks timer fram om gangen. En farget prikk ved navnet betyr farevarsel. <a class="more" href="../bruk/#oversikt">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/nedbor.jpg" alt="Nedbørsradar rundt Vestpollen" loading="lazy"><figcaption><b>Nedbør</b><span>Radaren fra Meteorologisk institutt for den siste timen, spilt av om og om igjen. <a class="more" href="../bruk/#nedbor">Les mer</a></span></figcaption></figure>
+<figure><img src="media/satellitt-kvaloysletta.jpg" alt="Satellittbilde rundt Kvaløysletta" loading="lazy"><figcaption><b>Satellittbilde</b><span>Et nærbilde fra Meteosat rundt stedet, og et eget skjermbilde for hele Europa. <a class="more" href="../bruk/#satellitt">Les mer</a></span></figcaption></figure>
+<figure><img src="media/nordlys-kvaloysletta.jpg" alt="Nordlysvarsel for Kvaløysletta" loading="lazy"><figcaption><b>Nordlys</b><span>Når det er verdt å gå ut: mørkt, lite skyer og nok aktivitet, time for time de neste to døgnene. <a class="more" href="../bruk/#nordlys">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/luft.jpg" alt="Luftkvalitet i Oslo" loading="lazy"><figcaption><b>Luft</b><span>Luftkvaliteten nå og det neste døgnet, og pollen i sesongen. <a class="more" href="../bruk/#luft">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/tidevann.jpg" alt="Tidevann ved Vestpollen" loading="lazy"><figcaption><b>Tidevann</b><span>Vannstanden fra Kartverket, med flo og fjære og hvor mye været påvirker den. <a class="more" href="../bruk/#tidevann">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/europa.jpg" alt="Infrarødt satellittbilde over Europa" loading="lazy"><figcaption><b>Europa</b><span>Det siste bildet fra Meteosat over hele Europa, nytt hvert kvarter. <a class="more" href="../bruk/#europa">Les mer</a></span></figcaption></figure>
+</div>
+</div>
+
+<div class="group">
+<h3>Hverdagen</h3>
+<div class="shots">
+<figure><img src="media/klokke.jpg" alt="Klokken med dato og temperaturen ute" loading="lazy"><figcaption><b>Klokke</b><span>Store tall som kan leses på avstand, med dato, ukenummer og temperaturen ute og inne. <a class="more" href="../bruk/#klokke">Les mer</a></span></figcaption></figure>
+<figure><img src="media/maned.jpg" alt="Månedskalender for desember og januar" loading="lazy"><figcaption><b>Månedskalender</b><span>Fem uker med helligdager, månefaser, stjerneskudd, avtaler fra kalenderne og bursdager. <a class="more" href="../bruk/#maned">Les mer</a></span></figcaption></figure>
+<figure><img src="media/avganger-nittedal.jpg" alt="Avganger fra holdeplassene i Nittedal" loading="lazy"><figcaption><b>Avganger</b><span>Sanntid fra Entur for buss, trikk, T-bane, tog og båt, med de to neste avgangene for hver linje. <a class="more" href="../bruk/#avganger">Les mer</a></span></figcaption></figure>
+<figure><img src="media/trafikk-nittedal.jpg" alt="Trafikken ved Nittedal med bilde fra vegkamera" loading="lazy"><figcaption><b>Trafikk</b><span>Bildet fra et vegkamera, føret, reisetider og trafikkmeldingene nærmest, med stengte veger i rødt. <a class="more" href="../bruk/#trafikk">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/avganger-grupper.jpg" alt="Avganger samlet i gruppene Til jobb og Hjem" loading="lazy"><figcaption><b>Avganger i grupper</b><span>Linjer fra flere holdeplasser kan samles, for eksempel i «Til jobb» og «Hjem». <a class="more" href="../bruk/#avganger">Les mer</a></span></figcaption></figure>
+<figure><img src="media/bilder.jpg" alt="Bildeskjermen med et bilde av en katt som står på bakbena" loading="lazy"><figcaption><b>Bilder</b><span>Bildene dine fra et minnekort, ett om gangen. Del dem med skjermene til resten av familien. <a class="more" href="../bruk/#bilder">Les mer</a></span></figcaption></figure>
+</div>
+</div>
+
+<div class="group">
+<h3>Musikk</h3>
+<div class="shots">
+<figure><img src="../bruk/skjermer/sonos.jpg" alt="Sonos-skjermen med det som spilles på soverommet" loading="lazy"><figcaption><b>Sonos</b><span>Det som spilles i hvert rom, med knapper for å spille, pause, bytte sang, stille volumet og spille i flere rom. <a class="more" href="../bruk/#sonos">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/spotify.jpg" alt="Spotify-skjermen med det som spilles på en telefon" loading="lazy"><figcaption><b>Spotify</b><span>Det som spilles på Spotify, med omslag. Styr avspillingen og velg blant spillelistene dine. <a class="more" href="../bruk/#spotify">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/alarmer.jpg" alt="Alarmskjermen med to alarmer" loading="lazy"><figcaption><b>Alarmer</b><span>Våkn til radio på en Sonos-høyttaler, med volum som øker sakte. Slumre og stopp på skjermen. <a class="more" href="../bruk/#alarmer">Les mer</a></span></figcaption></figure>
+</div>
+</div>
+
+<div class="group">
+<h3>Rundt deg</h3>
+<div class="shots">
+<figure><img src="media/fly-oslo.jpg" alt="Fly rundt Oslo på en radar" loading="lazy"><figcaption><b>Fly</b><span>Flyene rundt stedet på en radar med flyplassene, og en tabell med rute, høyde, fart og avstand. <a class="more" href="../bruk/#fly">Les mer</a></span></figcaption></figure>
+<figure><img src="media/skip-vestpollen.jpg" alt="Skip rundt Vestpollen" loading="lazy"><figcaption><b>Skip</b><span>Skipstrafikken fra BarentsWatch, med farge etter type og en pil dit hvert skip går. <a class="more" href="../bruk/#skip">Les mer</a></span></figcaption></figure>
+<figure><img src="media/iss.jpg" alt="Romstasjonen ISS over Atlanterhavet vest for Portugal" loading="lazy"><figcaption><b>Romstasjonen ISS</b><span>Hvor romstasjonen er nå, banen dens, dag og natt på jorda, og når du kan se den fra stedet ditt. <a class="more" href="../bruk/#iss">Les mer</a></span></figcaption></figure>
+</div>
+</div>
+</section>
+
+<section id="visning">
+<h2>Lyst, mørkt og natt</h2>
+<p class="lead">Velg lyst eller mørkt tema for alle skjermbildene. Om natten kan skjermen dempes eller slås helt av, og et trykk tenner den igjen.
+Skriftstørrelsen kan gjøres større, så den kan leses fra andre siden av rommet.</p>
+<div class="shots">
+<figure><img src="media/vaer-nittedal.jpg" alt="Værskjermen i lyst tema" loading="lazy"><figcaption><b>Lyst tema</b><span>Standard for alle skjermbildene. <a class="more" href="../bruk/#visning">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/vaer-morkt.jpg" alt="Værskjermen i mørkt tema" loading="lazy"><figcaption><b>Mørkt tema</b><span>Roligere om kvelden, eller hele tiden om du vil. <a class="more" href="../bruk/#visning">Les mer</a></span></figcaption></figure>
+<figure><img src="../bruk/skjermer/natt.jpg" alt="Skjermen dempet om natten" loading="lazy"><figcaption><b>Natt</b><span>Dempet om natten, eller helt av til noen tar på den. <a class="more" href="../bruk/#visning">Les mer</a></span></figcaption></figure>
+</div>
+</section>
+
+<section id="i-gang">
+<h2>Kom i gang</h2>
+<p class="lead">Fra eske til ferdig på en halvtime. Du trenger et lite stjerneskrujern, en USB-C-lader og WiFi.</p>
+<ol class="steps">
+<li><h3>Sett den sammen</h3><p>Skru på bakplaten og bena. Det tar et kvarter, og <a href="../montering/">monteringsveiledningen</a> viser hvert steg med bilder.</p></li>
+<li><h3>Koble til WiFi</h3><p>Første gang lager skjermen sitt eget nett, <b>Værtavla-XXXX</b>. Koble til det med telefonen og velg hjemmenettet ditt.</p></li>
+<li><h3>Velg steder</h3><p>Skriv et stedsnavn på oppsettsiden, <b>multidisplay.local/oppsett</b>, og kryss av for skjermbildene stedet skal ha.</p></li>
+<li><h3>Ferdig</h3><p>Skjermen henter alt selv, og den kan oppdatere seg når det kommer noe nytt. <a href="../bruk/">Bruksanvisningen</a> forklarer resten.</p></li>
+</ol>
+</section>
+
+<section id="kilder">
+<h2>Hvor dataene kommer fra</h2>
+<p class="lead">Værtavla bruker åpne data. Bare skipstrafikken (BarentsWatch, gratis) og Spotify krever en egen konto.</p>
+<ul class="sources">
+<li><b>Meteorologisk institutt</b> (Yr): værvarsel, nåvarsel, farevarsler, nedbørsradar, satellittbilder, luftkvalitet og nordlysvarsel</li>
+<li><b>NVE</b> (varsom.no): flom-, jordskred- og snøskredvarsler</li>
+<li><b>Entur</b>: avganger i sanntid for buss, trikk, T-bane, tog og båt</li>
+<li><b>Statens vegvesen</b>: vegkameraer, trafikkmeldinger, vær ved vegen og reisetider</li>
+<li><b>BarentsWatch</b>: skipstrafikk (AIS)</li>
+<li><b>Kartverket</b>: vannstand og tidevann</li>
+<li><b>adsb.fi</b> og <b>adsb.lol</b>: fly og rutene deres</li>
+<li><b>CAMS</b> via Open-Meteo: pollen</li>
+<li><b>Celestrak</b> og <b>ARISS</b>: banen til romstasjonen</li>
+<li><b>Sonos</b> og <b>Spotify</b>: det som spilles</li>
+</ul>
+</section>
+
+</main>
+
+<footer><div class="wrap">
+<p><a href="../bruk/">Bruksanvisning</a><a href="../montering/">Monteringsveiledning</a><a href="../">Programvare og endringer</a></p>
+<p>Skjermen er en Waveshare ESP32-S3-Touch-LCD-7 med 800 × 480 bildepunkter og berøring.</p>
+</div></footer>
+
+<dialog id="zoom"><img alt=""><p></p></dialog>
+<script>
+const d = document.getElementById("zoom"), di = d.querySelector("img"), dp = d.querySelector("p");
+document.querySelectorAll(".shots img").forEach(img => img.addEventListener("click", () => {
+  di.src = img.src; di.alt = img.alt;
+  dp.textContent = img.closest("figure").querySelector("figcaption b").textContent;
+  d.showModal();
+}));
+d.addEventListener("click", () => d.close());
+
+/* The short clips play while they are in view, unless the reader has asked
+   for less motion; the one at the top then waits for a press too. */
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+if (still) {
+  document.querySelectorAll(".hero video").forEach(v => { v.removeAttribute("autoplay"); v.pause(); v.controls = true; });
+} else if ("IntersectionObserver" in window) {
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    const v = e.target;
+    if (e.isIntersecting) { v.play().catch(() => {}); } else { v.pause(); }
+  }), { threshold: .5 });
+  document.querySelectorAll("video[data-auto]").forEach(v => io.observe(v));
+}
+</script>
+</html>

@@ -75,6 +75,12 @@ python3 scripts/flash_new_display.py [--port /dev/ttyACM0] [--yes]
 The setup screen of a display without WiFi shows a QR code of the user
 guide (`bruk/` on the update site), for whoever sets it up.
 
+`om/` on the update site (`server/om/`, served live like the guides) is a
+page about Værtavla for people who don't have one yet: what it shows, with
+screenshots and short videos taken from a display's `/screen.png`. Its
+pictures and videos are in `server/om/media/`; pictures of screens it
+doesn't have its own of come from the guide's `bruk/skjermer/`.
+
 ### Updating over WiFi
 
 After the first USB flash, new firmware can go over WiFi. Upload
