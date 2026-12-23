@@ -40,6 +40,7 @@
 #include "chip_temp.h"
 #include "clock.h"
 #include "diag.h"
+#include "nvs.h"
 #include "watchdog.h"
 #include "wifi_provision.h"
 
@@ -414,6 +415,15 @@ char *diag_status_json(void)
     cJSON_AddNumberToObject(mem, "psram_ledig", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(mem, "psram_lavest", heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(mem, "psram_storste_blokk", heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+
+    /* Where the settings, events and alarms are kept: a list saved needs
+     * room for the old one and the new. */
+    nvs_stats_t nvs;
+    if (nvs_get_stats(NULL, &nvs) == ESP_OK) {
+        cJSON *ns = cJSON_AddObjectToObject(o, "innstillingslager");
+        cJSON_AddNumberToObject(ns, "brukt", nvs.used_entries * 32);
+        cJSON_AddNumberToObject(ns, "ledig", nvs.available_entries * 32);
+    }
 
     cJSON *svcs = cJSON_AddArrayToObject(o, "tjenester");
     for (int i = 0; i < DIAG_SERVICE_COUNT; i++) {

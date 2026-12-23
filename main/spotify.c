@@ -1065,7 +1065,7 @@ uint32_t spotify_poll(int for_view)
     }
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         if (s_scratch.active && strcmp(s_scratch.device.id, s_player.device.id) != 0) {
-            ESP_LOGI(TAG, "Playing on %s (%s)%s", s_scratch.device.name, s_scratch.device.type,
+            ESP_LOGI(TAG, "Playing on a %s%s", s_scratch.device.type,
                      s_scratch.device.restricted ? ", restricted" : "");
         }
         if (strcmp(s_scratch.item_id, s_player.item_id) != 0 || !s_scratch.playing) {

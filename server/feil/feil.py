@@ -201,12 +201,16 @@ def signed_by(headers, body):
 
 
 def known_keys():
+    """The keys seen; {} only if none are kept yet. A file that can't be
+    read raises: taken as empty, the next new key would be written over it."""
     try:
         with open(KEYS_FILE, encoding="utf-8") as f:
             keys = json.load(f)
-        return keys if isinstance(keys, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    if not isinstance(keys, dict):
+        raise ValueError(f"{KEYS_FILE} isn't a list of keys")
+    return keys
 
 
 def key_ok(kid):
@@ -223,6 +227,8 @@ def key_ok(kid):
     tmp = KEYS_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(keys, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, KEYS_FILE)
     return True, True
 

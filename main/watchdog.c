@@ -152,6 +152,11 @@ static void wd_check_cb(void *arg)
     restart_device();
 }
 
+bool wd_caused_boot(void)
+{
+    return esp_reset_reason() == ESP_RST_SW && trip_reason(s_wd_tripped) != NULL;
+}
+
 /* Start watching, and report whether the watchdog caused this boot. */
 void wd_start(void)
 {

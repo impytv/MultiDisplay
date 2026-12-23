@@ -1359,7 +1359,7 @@ static bool refresh_rooms(int for_view)
         s_room_count = n;
         const int r = pick_room(s_rooms, n, busy);
         if (r >= 0 && strcmp(s_rooms[r].name, s_room_name) != 0) {
-            ESP_LOGI(TAG, "Showing %s (of %d rooms)", s_rooms[r].name, n);
+            ESP_LOGI(TAG, "Showing room %d of %d", r + 1, n);
             s_have = false;
         }
         s_room = r;

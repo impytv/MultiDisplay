@@ -38,6 +38,17 @@ void test_http(void)
     http_buf_free(&b);
     CHECK(b.buf == NULL);
 
+    /* A piece that found no room spoils the reply, though later ones would fit. */
+    get_ctx_t lost = { .buf = { .max = 100 } };
+    char piece[80];
+    memset(piece, 'x', sizeof(piece));
+    esp_http_client_event_t ev = { .event_id = HTTP_EVENT_ON_DATA, .data = piece, .data_len = 80 };
+    CHECK(take_body(&lost, &ev) == ESP_OK);
+    CHECK(take_body(&lost, &ev) != ESP_OK);
+    ev.data_len = 5;
+    CHECK(take_body(&lost, &ev) != ESP_OK && lost.bad && lost.buf.len == 80);
+    http_buf_free(&lost.buf);
+
     CHECK(http_retry_worthwhile(true, esp_timer_get_time()));
     CHECK(!http_retry_worthwhile(false, esp_timer_get_time()));
     CHECK(!http_retry_worthwhile(true, esp_timer_get_time() - 5000000));

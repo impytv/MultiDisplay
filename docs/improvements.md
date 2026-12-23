@@ -1627,7 +1627,8 @@ Review of the nickname change and the service, for security and speed
   avalanche region covers the mountains around it, so a town in it gets
   "Snøskredfare" from level 3 though no slope near the house may slide. If
   that is more noise than help, a per-location tick could leave them out.
-- [ ] **238. Turn off unsigned veg/ asks.** Once the displays seen on the
+- [x] **238. Turn off unsigned veg/ asks.** *Done 2026-12-22: the default is
+  now to refuse them; all four displays run 1.47.0.* Once the displays seen on the
   sharing admin page all run 1.47 or later (the veg log says "unsigned asks
   from <sender> today" once a day per sender while some don't), set `VEG_UNSIGNED_UNTIL=` (empty)
   in `server/.env` before the default date (2027-01-15) if wanted sooner.
@@ -1657,3 +1658,59 @@ Review of the nickname change and the service, for security and speed
   a minute and a half (the radar map stayed empty meanwhile). Look at what each
   screen keeps after it is left (satellite, ISS map, traffic camera, covers)
   and whether the radar should give back the others' images before it asks.
+
+## Review of December 2026 (after 1.47.0)
+
+Built and host-tested, the server's part (249, 251) live, and the firmware on
+the home display since 2026-12-22, where the fetching ahead, the kept
+settings, the new headers and an alarm snoozed over a restart were seen to
+work. Released as 1.48.0. Still to look at: what took the lowest free
+internal RAM to 23 KB in a night (32 KB just after a start, some 76 KB free
+otherwise), and the log's times for a resumed connection.
+
+- [x] **242. The setup page wiped the log.** Every load of the settings
+  logged them all, pushing out what a report needs; now once, at start.
+- [x] **243. Private details in error reports.** The log had the WiFi name,
+  the coordinates, place names, the contact e-mail and the Sonos room; none
+  of them now (a speaker is named by its address on the home network).
+- [x] **244. Compressed replies.** `http_util` asks for gzip and unpacks it as
+  it comes (`gunzip.c`, the ROM's inflater): MET's forecast 92 KB → 7 KB.
+- [x] **245. Alarms waited for downloads.** They have a task of their own
+  (`alarm_task`, its stack in PSRAM); the speakers' client is shared under a
+  lock.
+- [x] **246. The nightly restart and alarms.** It waits while one rings, is
+  snoozed or fades in; these are kept in RTC memory over any restart.
+- [x] **247. A way out of a crash loop.** After three crashes, each within ten
+  minutes of the start, it starts on the first screen with the rotation off
+  till a touch, and says so.
+- [x] **248. A full list of events couldn't be saved.** NVS needs room for
+  the old list and the new: tried with `nvs_partition_gen.py`, 7.2 KB twice
+  doesn't fit beside the settings. Now saved in parts of 16, packed, only
+  the changed ones written: a hundred with texts of usual length fit beside
+  settings half full (by estimate, not on a display); all of 40 characters,
+  or every setting at its longest, still don't. Without room the old list is
+  kept and the save refused. NVS use is in `/status` (`innstillingslager`). Going back to 1.47
+  loses the events saved since.
+- [x] **249. The sharing service could lose its data.** Only a missing file
+  counts as empty; the last good one is kept as `.bak`.
+- [x] **250. Refused picture downloads** (401, 403, 429) stop the round.
+- [x] **251. Memory limits** for `radio`, `feil` and `deling`.
+- [x] **252. The next screen fetched ahead** of the rotation (departures and
+  traffic, `prefetch` in main.c).
+- [x] **253. TLS connections resumed** for Entur, MET and the update site
+  (`http_kept_t`).
+- [x] **254. Traffic messages before the camera's picture.**
+- [x] **255. The setup page scans for WiFi only when its field is used.**
+- [x] **256. The strongest access point** of the network is chosen at
+  connecting.
+- [x] **257. No framing of the display's pages,** and a warning on the setup
+  page while it has no password.
+- [x] **258. The rotation by time of day,** and the last screen kept by kind
+  and place rather than number.
+- [x] **259. The review before the release.** A snoozed alarm rang at once
+  after a restart; a list of events in 1.47's form was erased before a save
+  that was then refused; departures fetched ahead a little late weren't
+  shown for a turn; a reply that lost a piece for lack of memory could pass
+  as whole; the sharing service's `.bak` stopped for good after a save cut
+  short; room and place names were still logged by the radar, clock, alarm
+  and Sonos code. All fixed.

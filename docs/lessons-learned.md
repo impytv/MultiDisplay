@@ -40,7 +40,9 @@ went wrong, why, and what to do next time.
   parsers or helpers.
 - [ ] **Norwegian** for everything a user sees.
 - [ ] **Server tests:** a change to `server/veg/veg.py` runs its tests,
-  `docker exec -w /app multidisplay-veg python -m unittest test_veg`.
+  `docker exec -w /app multidisplay-veg python -m unittest test_veg`; one to
+  `server/deling/deling.py` runs `test_deling.py` beside it, in a throwaway
+  container with a data folder of its own.
 - [ ] **A code review before publishing:** review the release's diff
   (`/code-review` over the commits since the last tag) before
   `scripts/publish_firmware.py`, and fix what it finds first. The reviews
@@ -784,3 +786,11 @@ now a failure (`nonempty` in veg.py): the old one is kept and it is
 tried again after a minute.
 *Lesson:* a source fetched seldom must not replace good data with an
 empty answer; treat empty as an error unless empty is a real state.
+
+### An HTTP handler's failure doesn't stop the download (review, 2026-12-23)
+
+`esp_http_client` ignores what the `HTTP_EVENT_ON_DATA` handler returns and
+goes on with the next piece, so a piece that found no memory left a hole in
+a body then taken as whole.
+*Lesson:* keep the failure in the request's context and check it after
+`esp_http_client_perform` (`bad` in http_util.c).

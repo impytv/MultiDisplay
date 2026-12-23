@@ -68,6 +68,7 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t c)
     }
     return ESP_OK;
 }
+int64_t esp_http_client_get_content_length(esp_http_client_handle_t c) { return -1; }
 int esp_http_client_get_status_code(esp_http_client_handle_t c) { return g_http_stub.on ? g_http_stub.status : 0; }
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c) { return ESP_OK; }
 esp_err_t esp_http_client_open(esp_http_client_handle_t c, int n) { return ESP_FAIL; }
@@ -174,3 +175,9 @@ esp_err_t nvs_set_u8(nvs_handle_t h, const char *k, uint8_t v) { return put(k, &
 esp_err_t nvs_set_u16(nvs_handle_t h, const char *k, uint16_t v) { return put(k, &v, 2); }
 esp_err_t nvs_get_i32(nvs_handle_t h, const char *k, int32_t *out) { return get(k, out, NULL, 4); }
 esp_err_t nvs_set_i32(nvs_handle_t h, const char *k, int32_t v) { return put(k, &v, 4); }
+size_t g_nvs_free = 1000;
+esp_err_t nvs_get_stats(const char *part, nvs_stats_t *st)
+{
+    *st = (nvs_stats_t){ .free_entries = g_nvs_free, .available_entries = g_nvs_free };
+    return ESP_OK;
+}

@@ -461,7 +461,7 @@ uint32_t clockscreen_poll(int for_view)
         diag_fail(DIAG_NOWCAST, err == ESP_OK ? ESP_ERR_NOT_FOUND : err);
         backoff_fail(&s_out_fail);
         memset(&s_nc_http, 0, sizeof(s_nc_http)); /* nothing usable held */
-        ESP_LOGW(TAG, "No outdoor temperature for %s: %s", loc->name,
+        ESP_LOGW(TAG, "No outdoor temperature: %s",
                  err == ESP_OK ? "none in the nowcast" : esp_err_to_name(err));
     }
     if (esp_lv_adapter_lock(-1) == ESP_OK) {

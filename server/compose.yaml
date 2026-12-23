@@ -84,6 +84,11 @@ services:
     environment:
       # How long a paused station is kept, recorded, for Play to go on.
       RADIO_PAUSE_MINUTES: ${RADIO_PAUSE_MINUTES:-60}
+    # A paused station is recorded in memory: at most 144 MB an hour, so
+    # four at once. More with a longer pause (RADIO_MEM_LIMIT in .env).
+    mem_limit: ${RADIO_MEM_LIMIT:-640m}
+    memswap_limit: ${RADIO_MEM_LIMIT:-640m}
+    pids_limit: 256
     read_only: true
     cap_drop:
       - ALL
@@ -118,6 +123,11 @@ services:
     # around from another container; out to ntfy through it.
     networks:
       - feil
+    # About 10 MB idle; each report's screenshot (2048x2048 at most) takes
+    # some 30 MB while it is made anew.
+    mem_limit: 192m
+    memswap_limit: 192m
+    pids_limit: 128
     read_only: true
     cap_drop:
       - ALL
@@ -156,6 +166,11 @@ services:
       TZ: CET-1CEST,M3.5.0,M10.5.0/3
     networks:
       - deling
+    # About 11 MB idle. The pictures are decoded one at a time:
+    # 300 MB at worst (40 megapixels, progressive).
+    mem_limit: 384m
+    memswap_limit: 384m
+    pids_limit: 128
     read_only: true
     cap_drop:
       - ALL
@@ -177,9 +192,10 @@ services:
     environment:
       DATEX_USER: ${DATEX_USER:-}
       DATEX_PASSWORD: ${DATEX_PASSWORD:-}
-      # Displays from before 1.47.0 ask unsigned: answered till this date
-      # (YYYY-MM-DD, "" = never), so they have time to update.
-      UNSIGNED_UNTIL: ${VEG_UNSIGNED_UNTIL-2027-01-15}
+      # Displays from before 1.47.0 ask unsigned, and are refused since
+      # December 2026, as all have updated. A date (YYYY-MM-DD) in
+      # VEG_UNSIGNED_UNTIL lets them in again till then.
+      UNSIGNED_UNTIL: ${VEG_UNSIGNED_UNTIL-}
       # Norwegian time for the cameras' Exif times, without zone files.
       TZ: CET-1CEST,M3.5.0,M10.5.0/3
     networks:

@@ -160,6 +160,28 @@
 #define APP_CONFIG_TEXT_PX_MIN      12
 #define APP_CONFIG_TEXT_PX_MAX      21
 
+/* The kinds of screen a tap cycles through (see build_stops in main.c). Saved
+ * by number (the last screen, app_rot_plan_t): never renumbered. */
+typedef enum {
+    STOP_OVERVIEW = 0, STOP_WEATHER = 1, STOP_RADAR = 2, STOP_SHIPS = 3, STOP_RAIN = 4, STOP_DEPARTURES = 5,
+    STOP_AIR = 6, STOP_WEEK = 7, STOP_TIDE = 8, STOP_CALENDAR = 9, STOP_SAT_EUROPE = 10, STOP_SAT = 11,
+    STOP_MONTH = 12, STOP_CLOCK = 13, STOP_SPOTIFY = 14, STOP_SONOS = 15, STOP_ISS = 16, STOP_PICTURES = 17,
+    STOP_ROAD = 18, STOP_ALARM = 19, STOP_AURORA = 20 } stop_kind_t;
+#define STOP_KINDS 21
+
+/* Part of the day with a rotation of its own: from `from` to `to` (local
+ * minutes after midnight; may wrap past it), every day or Monday to Friday
+ * (by the day it begins), the rotation visits the screens shown that are of
+ * the kinds in `kinds` (1 << stop_kind_t), whether they are ticked for the
+ * usual one or not. */
+#define APP_ROT_PLANS 2
+typedef struct {
+    uint8_t on;
+    uint8_t workdays;
+    uint16_t from, to;
+    uint32_t kinds;
+} app_rot_plan_t;
+
 typedef struct {
     char name[APP_CONFIG_NAME_MAX];
     char lat[APP_CONFIG_COORD_MAX]; /* decimal degrees, as text (atof-ready) */
@@ -231,6 +253,7 @@ typedef struct {
     uint8_t auto_overview;
     uint8_t ov_show; /* the overview is one of the screens (on unless unticked) */
     uint8_t auto_night_pause;
+    app_rot_plan_t rot_plan[APP_ROT_PLANS];
     char ais_client_id[APP_CONFIG_AIS_CRED_MAX];
     char ais_client_secret[APP_CONFIG_AIS_CRED_MAX];
     /* Empty = use the compiled-in CONFIG_MULTIDISPLAY_USER_AGENT as is. */
@@ -351,6 +374,16 @@ typedef struct {
  * yields the defaults (a single location from the Kconfig coordinates).
  */
 esp_err_t app_config_load(app_config_t *out);
+
+/* The settings in the log, once at start. The log goes with error reports,
+ * so nothing that says who or where: no network name, coordinates, place
+ * names, addresses or room names. */
+void app_config_log(const app_config_t *cfg);
+
+/* The kinds of screen (1 << stop_kind_t) the rotation is held to on weekday
+ * `wday` (0 = Sunday, as tm_wday) at `min` minutes past midnight, by the
+ * first of rot_plan[] that covers it; 0 = the usual rotation. */
+uint32_t app_config_rot_kinds(const app_config_t *cfg, int wday, int min);
 
 /**
  * Persist the configuration to NVS and mark the device as provisioned.
@@ -485,19 +518,16 @@ bool app_config_cal_url_valid(const char *text);
  */
 bool app_config_email_valid(const char *text);
 
-/**
- * Remember which screen was on display (0 = the locations overview, 1..N =
- * that location's detail screen) so a reboot of any kind - the nightly
- * maintenance restart, a power cycle, a crash - comes back up showing the
- * same thing instead of always starting over at the overview.
- */
-esp_err_t app_config_save_last_view(uint8_t view_index);
+/* The screen on show, kept so that a restart of any kind comes back up
+ * with it: its kind and, for a location's, where the location is - not its
+ * number among the screens, which changes as screens are turned on and off
+ * and locations moved. `loc` is NULL for the screens one for the display. */
+esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc);
 
-/**
- * The screen index last saved by app_config_save_last_view(), or 0 (the
- * overview) if none was ever saved.
- */
-uint8_t app_config_load_last_view(void);
+/* Which of `n` screens that was: kinds[i] of location locs[i] (-1: none).
+ * If that very one is gone, the first of its kind; else 0. One saved by
+ * 1.47 and before is a number, and is taken as such. */
+int app_config_find_last_view(const app_config_t *cfg, const uint8_t *kinds, const int8_t *locs, int n);
 
 /* Only the setup password (web_pass), as kept (wifi_provision_pass_keep):
  * main.c hashes one saved as typed by 1.46 and before. */

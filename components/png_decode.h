@@ -25,8 +25,9 @@ bool png_decode_square(const uint8_t *png, size_t len, uint16_t *out, int side, 
 
 typedef struct png_zs png_zs_t;
 
-/* A zlib stream to inflate; NULL without memory. */
-png_zs_t *png_zs_open(void);
+/* A zlib stream to inflate, or with `raw` a bare deflate one (gzip's, see
+ * gunzip.c); NULL without memory. */
+png_zs_t *png_zs_open(bool raw);
 
 /* The next `len` bytes of it; what comes out is handed to out() (false from
  * it stops). 1 once the stream has ended, 0 for more, -1 if it's broken. */

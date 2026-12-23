@@ -251,3 +251,6 @@ CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
 # The user guide's address on the setup screen.
 CONFIG_LV_USE_QRCODE=y
+# A connection made again resumes the last one's TLS session (http_kept_t in
+# components/http_util.h) rather than going through a whole handshake.
+CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y

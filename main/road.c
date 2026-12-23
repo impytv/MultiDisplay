@@ -600,6 +600,52 @@ static bool fetch_picture(const char *base, int loc, const char *cam)
     return ok;
 }
 
+/* `loc`'s messages and travel times, if due; false if that failed. */
+static bool refresh_sted(const char *base, int loc)
+{
+    if (stamp_fresh(&s_at[loc], RD_FETCH_MS)) {
+        return true;
+    }
+    const double lat = atof(g_cfg->locations[loc].lat), lon = atof(g_cfg->locations[loc].lon);
+    const esp_err_t err = fetch_sted(base, lat, lon, g_cfg->road_km[loc], g_cfg->road_cam[loc],
+                                     g_cfg->road_routes[loc], s_scratch);
+    if (err != ESP_OK) {
+        diag_fail(DIAG_ROAD, err);
+        return false;
+    }
+    diag_ok(DIAG_ROAD);
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        *s_road[loc] = *s_scratch;
+        stamp_now(&s_at[loc]);
+        esp_lv_adapter_unlock();
+    }
+    ESP_LOGI(TAG, "Traffic[%d]: camera %s, %d of %d messages", loc, s_scratch->has_cam ? "found" : "none",
+             s_scratch->count, s_scratch->total);
+    return true;
+}
+
+/* The camera whose picture `loc` needs now, into cam (ROAD_ID_MAX): every
+ * minute while on show, the camera's own pace. False if none. */
+static bool picture_due(int loc, char *cam)
+{
+    const road_t *r = stamp_fresh(&s_at[loc], RD_KEEP_MS) ? s_road[loc] : NULL;
+    if (r == NULL || !r->has_cam ||
+        (s_px != NULL && s_px_loc == loc && strcmp(s_px_cam, r->cam_id) == 0 && stamp_fresh(&s_px_at, RD_IMAGE_MS))) {
+        return false;
+    }
+    snprintf(cam, ROAD_ID_MAX, "%s", r->cam_id);
+    return true;
+}
+
+void road_prefetch(int loc, bool picture)
+{
+    char base[APP_CONFIG_OTA_URL_MAX + 8], cam[ROAD_ID_MAX];
+    app_config_road_url(g_cfg->ota_url, base, sizeof(base));
+    if (base[0] != '\0' && s_road[loc] != NULL && refresh_sted(base, loc) && picture && picture_due(loc, cam)) {
+        fetch_picture(base, loc, cam);
+    }
+}
+
 uint32_t road_poll(int loc, int for_view)
 {
     if (s_road[loc] == NULL) {
@@ -619,34 +665,18 @@ uint32_t road_poll(int loc, int for_view)
         }
         return RD_FETCH_MS;
     }
-    bool failed = false;
-    if (!stamp_fresh(&s_at[loc], RD_FETCH_MS)) {
-        const double lat = atof(g_cfg->locations[loc].lat), lon = atof(g_cfg->locations[loc].lon);
-        esp_err_t err = fetch_sted(base, lat, lon, g_cfg->road_km[loc], g_cfg->road_cam[loc],
-                                   g_cfg->road_routes[loc], s_scratch);
-        if (err == ESP_OK) {
-            diag_ok(DIAG_ROAD);
-            if (esp_lv_adapter_lock(-1) == ESP_OK) {
-                *s_road[loc] = *s_scratch;
-                stamp_now(&s_at[loc]);
-                esp_lv_adapter_unlock();
-            }
-            ESP_LOGI(TAG, "Traffic[%d] %s: camera %s, %d of %d messages", loc, g_cfg->locations[loc].name,
-                     s_scratch->has_cam ? s_scratch->cam_id : "none", s_scratch->count, s_scratch->total);
-        } else {
-            diag_fail(DIAG_ROAD, err);
-            failed = true;
+    const bool failed = !refresh_sted(base, loc);
+    char cam[ROAD_ID_MAX];
+    if (g_view_index == for_view && picture_due(loc, cam)) {
+        /* What the text says first: the camera may be slow. */
+        if (!failed && lock_for_view(for_view)) {
+            s_failed = false;
+            road_show();
+            esp_lv_adapter_unlock();
         }
-    }
-    /* The picture, every minute while on show: the camera's own pace. */
-    const road_t *r = (s_road[loc] != NULL && stamp_fresh(&s_at[loc], RD_KEEP_MS)) ? s_road[loc] : NULL;
-    if (r != NULL && r->has_cam && g_view_index == for_view &&
-        (s_px == NULL || s_px_loc != loc || strcmp(s_px_cam, r->cam_id) != 0 || !stamp_fresh(&s_px_at, RD_IMAGE_MS))) {
-        char cam[ROAD_ID_MAX];
-        snprintf(cam, sizeof(cam), "%s", r->cam_id);
         const bool got = fetch_picture(base, loc, cam);
         if (!got) {
-            ESP_LOGW(TAG, "No picture from camera %s", cam);
+            ESP_LOGW(TAG, "No picture from the camera");
         }
         s_px_failed = !got;
     }

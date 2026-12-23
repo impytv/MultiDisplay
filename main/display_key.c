@@ -146,6 +146,14 @@ bool display_key_sign_request(const char *what, const char *method, const char *
     return true;
 }
 
+/* The connection to the update site (display_key_get; the weather task's). */
+static http_kept_t s_kept;
+
+void display_key_close(void)
+{
+    http_kept_park(&s_kept);
+}
+
 esp_err_t display_key_get(const char *what, const char *base, const char *path, int timeout_ms, http_buf_t *out,
                           const char *tag)
 {
@@ -167,11 +175,20 @@ esp_err_t display_key_get(const char *what, const char *base, const char *path, 
     } else if (!display_key_sign_request(what, "GET", path, NULL, 0, &w->sig)) {
         err = ESP_ERR_INVALID_STATE;
     } else {
+        bool stale = false;
         const char *const headers[] = { "X-Skjerm-Nokkel", w->sig.key, "X-Skjerm-Tid", w->sig.when,
                                         "X-Skjerm-Nonce", w->sig.nonce, "X-Skjerm-Signatur", w->sig.sig, NULL };
+        const bool https = strncmp(w->url, "https://", 8) == 0;
         http_buf_reset(out);
-        err = http_get_buf_hdrs(w->url, yr_client_user_agent(), timeout_ms, strncmp(w->url, "https://", 8) == 0, out,
-                                tag, headers);
+        err = http_get_kept(&s_kept, w->url, yr_client_user_agent(), timeout_ms, https, out, tag, headers, &stale);
+        /* The server had closed the kept connection: once more, signed
+         * again as a nonce counts once. */
+        if (stale) {
+            err = display_key_sign_request(what, "GET", path, NULL, 0, &w->sig)
+                      ? http_get_kept(&s_kept, w->url, yr_client_user_agent(), timeout_ms, https, out, tag, headers,
+                                      &stale)
+                      : ESP_ERR_INVALID_STATE;
+        }
     }
     heap_caps_free(w);
     return err;

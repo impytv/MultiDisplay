@@ -32,6 +32,7 @@ details.sec[open]{padding:0 .8rem .8rem}details.sec[open]>summary{margin:0 -.8re
 details.sec fieldset{background:transparent}
 .hits button{display:block;margin:.3rem 0 0;padding:.45rem .6rem;text-align:left;background:var(--accs);color:var(--fg)}
 .err{display:block;color:var(--err);font-size:.85rem;margin-top:.2rem}
+.warn{margin:.8rem 0;padding:.6rem .8rem;border:1px solid var(--warn);border-radius:.5rem;font-size:.95rem}
 input.bad{border-color:var(--err)}
 .bar{position:sticky;bottom:0;display:flex;align-items:center;gap:.8rem;margin-top:1.2rem;padding:.7rem 0 1rem;background:var(--bg);border-top:1px solid var(--line)}
 .bar button{margin:0;width:auto;flex:none;padding:.7rem 1.1rem}

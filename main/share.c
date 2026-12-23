@@ -442,7 +442,10 @@ static int sync_pictures(void)
         const int s = ask("GET", q, NULL, 0, &pic);
         if (s != 200 || pic.len < 4 || (uint8_t)pic.buf[0] != 0xFF || (uint8_t)pic.buf[1] != 0xD8) {
             wait = SHARE_RETRY_S;
-            if (s == 0 || s >= 500) {
+            /* Not there, or refused (too many asked for, or no longer
+             * approved): so would the rest be. */
+            if (s == 0 || s >= 500 || s == 401 || s == 403 || s == 429) {
+                ESP_LOGW(TAG, "Pictures not downloaded: HTTP %d", s);
                 break;
             }
             continue;
@@ -588,7 +591,7 @@ static void job_share(job_t *j)
     const int st = ask("POST", path, jpg, len, &b);
     heap_caps_free(jpg);
     if (st == 200) {
-        ESP_LOGI(TAG, "Shared %s with %s", j->name, j->group);
+        ESP_LOGI(TAG, "Shared a picture");
         answer(j->req, NULL, b.buf);
     } else {
         answer_site(j->req, st, &b);

@@ -499,7 +499,21 @@ long again. 0 minutes (the default) turns it off, and nothing is ticked by
 default. With **Stopp om natta** (on by default) it stands
 still, and only that one screen fetches, while the night dimming is on.
 Screens the rotation shows aren't remembered across a restart
-(only tapped-to ones are), to spare the flash.
+(only tapped-to ones are), to spare the flash. The one remembered is kept
+as its kind and location, so it is found again when screens are turned on
+or off or locations moved.
+
+**Egne skjermer i en del av døgnet** holds the rotation to some kinds of
+screen for a part of the day, for instance departures and traffic from 06
+to 09 on weekdays and the calendar and pictures in the evening: two
+periods, each with from and to (over midnight if from is the later), every
+day or Monday to Friday (by the day the period begins) and the kinds. A
+location's kind means it for every location that shows it, whether ticked
+for the usual rotation or not; if none of a period's screens is shown, the
+usual rotation goes on. In backups as `rotation.periods`.
+
+Departures and traffic are fetched some 10 seconds before the rotation
+comes to them, if memory allows, so they are there at once.
 
 ### The week ahead
 
@@ -611,7 +625,8 @@ SHA-256, in `X-Skjerm-Nokkel`, `-Tid`, `-Nonce` and `-Signatur`); any key
 will do (the firmware is public, so it keeps out scrapers, not a determined
 user), each nonce once. What the setup page asks for from the browser stays
 open. Displays from before 1.47.0 don't sign: they are answered till
-`VEG_UNSIGNED_UNTIL` in `server/.env` (2027-01-15 if not set; "" = never). The traffic
+the date in `VEG_UNSIGNED_UNTIL` in `server/.env` (not set: refused, as
+every display now signs). The traffic
 messages come by DATEX's delta pull: every 2 minutes only the situations
 changed since the last pull (a few KB to a few hundred), with all of them
 (~23 MB, ~2.4 MB compressed) fetched afresh every 6 hours and after a
@@ -1240,7 +1255,7 @@ denne uken** or **med neste uke**, with their week numbers - the channel
 picker), the room (from the rooms the display has found; the page looks
 for them if it knows none yet) and the volume (1-100): **Straks**, or
 rising from a **Startvolum** to the **Sluttvolum** over 30 s to 30 min
-(the weather task sets it every 3 s). Saving writes NVS
+(set every 3 s). Saving writes NVS
 (namespace `alarm`) at once, no restart; each form carries the list's
 generation, so one changed in another browser meanwhile is refused. The form for a new one is folded under **Legg til en alarm**
 (open when there are none), so it isn't taken for a saved alarm.
@@ -1256,7 +1271,8 @@ ISO week number, so it keeps alternating across New Year (2026 has a week
 53, followed by week 1). A time skipped by summer time rings at the hour
 after; one that comes twice rings once.
 
-The weather task rings them whatever screen is on show, and with the
+A task of their own rings them whatever screen is on show and however long
+the weather task waits for a server, and with the
 screen off for the night: each time round it starts an alarm due since it
 last looked, and it comes round in time for the next one. Starting one
 takes the room out of any group (so it plays alone), sets the volume, then
@@ -1264,7 +1280,9 @@ plays the channel's own stream - not the update site's pausable copy, so
 an alarm doesn't depend on the Pi - with its logo. A start that fails (no
 speaker found, the network) is tried every 20 s for five minutes. After a
 restart, alarms due in the last three minutes still ring; the time last
-looked is kept over a restart in RTC memory, so none rings twice. The
+looked is kept over a restart in RTC memory, so none rings twice, and with
+it a snooze, a fade-in and the ring on show, which go on after it. The
+nightly restart waits for an alarm that rings or is snoozed. The
 alarms ring whether the screen below is shown or not.
 
 A ring lights the display, as a touch does (also at night, for the

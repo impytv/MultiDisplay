@@ -706,7 +706,7 @@ uint32_t iss_poll(int for_view)
                 seen_ok = iss_next_pass(&s_tle, lat, lon, pass.set + 1, until, true, &seen);
             }
             redo = !pass_ok ? now + PASS_RETRY_S : seen_ok && seen.rise == pass.rise ? pass.seen_to : pass.set;
-            ESP_LOGI(TAG, "Next pass over %s: %s %.0f-%.0f, %.0f degrees, %s", g_cfg->locations[loc - 1].name,
+            ESP_LOGI(TAG, "Next pass over location %u: %s %.0f-%.0f, %.0f degrees, %s", loc,
                      pass_ok ? "at" : "none", pass.rise, pass.set, pass.max_el,
                      seen_ok ? "can be seen" : "none to be seen");
         }

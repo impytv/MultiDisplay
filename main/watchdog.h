@@ -18,5 +18,7 @@ void wd_psram_held(int delta);
 /* If the watchdog caused this boot: why, in Norwegian ("skjermen hadde
  * stanset", ...); else NULL. */
 const char *wd_boot_trip(void);
+/* Whether it did, before wd_start. */
+bool wd_caused_boot(void);
 
 #endif

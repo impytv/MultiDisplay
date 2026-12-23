@@ -2103,7 +2103,7 @@ static void refresh_caches(bool overview, int sel, bool refetch_sel, int for_vie
                 diag_fail(DIAG_FORECAST, err);
             }
             if (err == HTTP_NOT_MODIFIED) {
-                ESP_LOGI(TAG, "Forecast[%d] %s: unchanged (%s)", i, g_cfg->locations[i].name,
+                ESP_LOGI(TAG, "Forecast[%d]: unchanged (%s)", i,
                          (i == sel && refetch_sel) ? "asked MET" : "not expired");
                 /* The one held is still MET's latest: count it as fetched. */
                 if (esp_lv_adapter_lock(-1) == ESP_OK) {
@@ -2119,12 +2119,12 @@ static void refresh_caches(bool overview, int sel, bool refetch_sel, int for_vie
                 s_fc_tk[i] = now_tk;
                 s_fc_when[i] = (time(NULL) > PLAUSIBLE_EPOCH_S) ? time(NULL) : 0;
                 esp_lv_adapter_unlock();
-                ESP_LOGI(TAG, "Forecast[%d] %s: %d pts kl. %s (free int %u)",
-                         i, g_cfg->locations[i].name, s_fc_cache[i]->point_count,
+                ESP_LOGI(TAG, "Forecast[%d]: %d pts kl. %s (free int %u)",
+                         i, s_fc_cache[i]->point_count,
                          s_fc_cache[i]->updated_hour_minute,
                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             } else {
-                ESP_LOGW(TAG, "Forecast[%d] %s failed; keeping previous", i, g_cfg->locations[i].name);
+                ESP_LOGW(TAG, "Forecast[%d] failed; keeping previous", i);
                 if (s_fc_valid[i] && esp_lv_adapter_lock(-1) == ESP_OK) {
                     s_fc_tk[i] = now_tk - pdMS_TO_TICKS(WEATHER_REFRESH_INTERVAL_MS - FORECAST_FAIL_RETRY_MS);
                     esp_lv_adapter_unlock();
@@ -2150,11 +2150,11 @@ static void refresh_caches(bool overview, int sel, bool refetch_sel, int for_vie
                 s_alert_tk[i] = now_tk;
                 alerts_merge(i);
                 if (s_alert_scratch->count > 0) {
-                    ESP_LOGI(TAG, "Alerts[%d] %s: %d active", i, g_cfg->locations[i].name,
+                    ESP_LOGI(TAG, "Alerts[%d]: %d active", i,
                              s_alert_scratch->count);
                 }
             } else {
-                ESP_LOGW(TAG, "Alerts[%d] %s failed; keeping previous", i, g_cfg->locations[i].name);
+                ESP_LOGW(TAG, "Alerts[%d] failed; keeping previous", i);
             }
         }
 
@@ -2166,11 +2166,11 @@ static void refresh_caches(bool overview, int sel, bool refetch_sel, int for_vie
                 s_nve_tk[i] = now_tk;
                 alerts_merge(i);
                 if (s_alert_scratch->count > 0) {
-                    ESP_LOGI(TAG, "NVE[%d] %s: %d active", i, g_cfg->locations[i].name, s_alert_scratch->count);
+                    ESP_LOGI(TAG, "NVE[%d]: %d active", i, s_alert_scratch->count);
                 }
             } else {
                 /* Kept as it was; tried again after a while. */
-                ESP_LOGW(TAG, "NVE[%d] %s failed (%s); keeping previous", i, g_cfg->locations[i].name,
+                ESP_LOGW(TAG, "NVE[%d] failed (%s); keeping previous", i,
                          esp_err_to_name(err));
                 s_nve_tk[i] = now_tk - pdMS_TO_TICKS(NVE_REFRESH_INTERVAL_MS - NVE_FAIL_RETRY_MS);
                 s_nve_tk[i] = s_nve_tk[i] ? s_nve_tk[i] : 1;
@@ -2239,8 +2239,7 @@ static void show_selected(int sel, int for_view)
     if (nc_ok) {
         merge_nowcast(s_merged, s_fc_cache[sel], s_nowcast);
         to_render = s_merged;
-        ESP_LOGI(TAG, "Nowcast merged for %s: %d steps -> %d points",
-                 g_cfg->locations[sel].name, s_nowcast->point_count, s_merged->point_count);
+        ESP_LOGI(TAG, "Nowcast merged: %d steps -> %d points", s_nowcast->point_count, s_merged->point_count);
     }
     if (to_render->point_count == 0) {
         return;
@@ -2325,14 +2324,14 @@ static void refresh_aurora(bool overview, int sel, int for_view)
             for (int h = 0; h < s_aurora_scratch->count; h++) {
                 good += aurora_good(&s_aurora_scratch->hours[h]);
             }
-            ESP_LOGI(TAG, "Aurora[%d] %s: %d hours, %d worth looking up", i, g_cfg->locations[i].name,
+            ESP_LOGI(TAG, "Aurora[%d]: %d hours, %d worth looking up", i,
                      s_aurora_scratch->count, good);
         } else {
             /* Again in 10 minutes (Yr's website API may change, so not
              * sooner). */
             s_aurora_tk[i] = now_tk;
             s_aurora_failed[i] = true;
-            ESP_LOGW(TAG, "Aurora[%d] %s failed; keeping previous", i, g_cfg->locations[i].name);
+            ESP_LOGW(TAG, "Aurora[%d] failed; keeping previous", i);
         }
         if (!overview && i == sel && s_wx_shown_at[sel].valid && lock_for_view(for_view)) {
             aurora_update(s_wx_shown[sel], sel);

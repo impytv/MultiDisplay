@@ -254,7 +254,7 @@ void test_own_events(void)
     CHECK_INT(own_from_json(rj, rb, err, sizeof(err)), -1);
     cJSON_Delete(rj);
 
-    /* Saved before repeats (key v1): read as once, and moved to v2 by the
+    /* Saved before repeats (key v1): read as once, and moved by the
      * next save. */
     test_nvs_clear();
     own_event_v1_t old[2] = { { .text = "Kari", .year = 1946, .month = 11, .day = 12, .kind = OWN_BIRTHDAY,
@@ -274,4 +274,65 @@ void test_own_events(void)
     CHECK(nvs_get_blob(h, OWN_NVS_V1, NULL, &len) == ESP_ERR_NVS_NOT_FOUND);
     nvs_close(h);
     CHECK_INT(own_load(back), 2);
+
+    /* As 1.47 saved them (key v2): read, and moved by the next save. */
+    test_nvs_clear();
+    CHECK(nvs_open(OWN_NVS_NS, NVS_READWRITE, &h) == ESP_OK);
+    CHECK(nvs_set_blob(h, OWN_NVS_KEY, back, 2 * sizeof(own_event_t)) == ESP_OK);
+    CHECK_INT(own_load(back), 2);
+    CHECK(own_save(back, 2) == ESP_OK);
+    CHECK(nvs_get_blob(h, OWN_NVS_KEY, NULL, &len) == ESP_ERR_NVS_NOT_FOUND);
+    CHECK_INT(own_load(back), 2);
+    CHECK_STR(back[0].text, "Kari");
+
+    /* A full list, every text as long as it may be. */
+    static own_event_t full[OWN_MAX];
+    for (int k = 0; k < OWN_MAX; k++) {
+        memset(&full[k], 0, sizeof(full[k]));
+        memset(full[k].text, 'a' + k % 26, sizeof(full[k].text) - 1);
+        full[k].year = (uint16_t)(1900 + k);
+        full[k].month = (uint8_t)(1 + k % 12);
+        full[k].day = (uint8_t)(1 + k % 28);
+        full[k].kind = OWN_BIRTHDAY;
+        full[k].show = OWN_ON_ALL;
+    }
+    CHECK(own_save(full, OWN_MAX) == ESP_OK);
+    CHECK_INT(own_load(back), OWN_MAX);
+    CHECK(memcmp(back, full, sizeof(full)) == 0);
+    /* One taken out at the start, the power lost after the first part: the
+     * one that moved is there once. */
+    static uint8_t raw[PART_MAX];
+    CHECK(own_save(full + 1, OWN_MAX - 1) == ESP_OK);
+    CHECK_INT(own_load(back), OWN_MAX - 1);
+    CHECK(memcmp(back, full + 1, sizeof(full) - sizeof(full[0])) == 0);
+    CHECK(own_save(full, OWN_MAX) == ESP_OK);
+    CHECK(nvs_set_blob(h, "p0", raw, pack(full + 1, PART_N, raw)) == ESP_OK);
+    CHECK_INT(own_load(back), OWN_MAX - 1);
+    CHECK(memcmp(back, full + 1, sizeof(full) - sizeof(full[0])) == 0);
+    /* Shorter, then none. */
+    CHECK(own_save(full, PART_N) == ESP_OK);
+    CHECK_INT(own_load(back), PART_N);
+    CHECK(own_save(full, 0) == ESP_OK);
+    CHECK_INT(own_load(back), 0);
+    /* No room: refused, with what was there kept... */
+    CHECK(own_save(full, 3) == ESP_OK);
+    g_nvs_free = 60;
+    CHECK(own_save(full, OWN_MAX) == ESP_ERR_NVS_NOT_ENOUGH_SPACE);
+    CHECK_INT(own_load(back), 3);
+    CHECK(own_save(full + 1, 3) == ESP_OK); /* ...and a small change still goes */
+    g_nvs_free = 1000;
+    CHECK_INT(own_load(back), 3);
+    CHECK_STR(back[0].text, full[1].text);
+    /* The same with the list as 1.47 saved it: kept when even its room
+     * isn't enough, and given up only when it is. */
+    test_nvs_clear();
+    CHECK(nvs_set_blob(h, OWN_NVS_KEY, full, 20 * sizeof(own_event_t)) == ESP_OK);
+    g_nvs_free = 45; /* 19 need 89, and the old list gives 47 */
+    CHECK(own_save(full, OWN_MAX) == ESP_ERR_NVS_NOT_ENOUGH_SPACE);
+    CHECK_INT(own_load(back), 20);
+    CHECK(own_save(full + 1, 19) == ESP_OK);
+    g_nvs_free = 1000;
+    CHECK(nvs_get_blob(h, OWN_NVS_KEY, NULL, &len) == ESP_ERR_NVS_NOT_FOUND);
+    CHECK_INT(own_load(back), 19);
+    nvs_close(h);
 }

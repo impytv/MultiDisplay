@@ -56,6 +56,25 @@ esp_err_t http_get_buf(const char *url, const char *user_agent, int timeout_ms, 
 esp_err_t http_get_buf_hdrs(const char *url, const char *user_agent, int timeout_ms, bool verify, http_buf_t *b,
                             const char *tag, const char *const *headers);
 
+/* A connection kept from one request to the next, for one server and one
+ * task: { 0 } to start with. Parked, it is closed and its TLS buffers given
+ * back, but the client stays (some 2 KB) with the TLS session, which the
+ * next request resumes rather than going through a whole handshake. */
+typedef struct {
+    struct esp_http_client *client;
+    bool open; /* connected, as far as is known */
+} http_kept_t;
+
+void http_kept_park(http_kept_t *k);
+/* The client and the session given up too. */
+void http_kept_drop(http_kept_t *k);
+
+/* http_get_buf_hdrs over `kept`. *stale: it failed because the server had
+ * closed the kept connection meanwhile, and is worth asking once more
+ * (with new headers, if they are signed once only). */
+esp_err_t http_get_kept(http_kept_t *kept, const char *url, const char *user_agent, int timeout_ms, bool verify,
+                        http_buf_t *b, const char *tag, const char *const *headers, bool *stale);
+
 /* MET's terms (api.met.no) ask clients to wait until a response's Expires
  * before asking again, and then to ask with If-Modified-Since. One of these
  * per resource and location, kept with the data it describes. */
@@ -78,7 +97,8 @@ esp_err_t http_get_body_cached(const char *url, const char *user_agent, int time
 /* Requests to api.met.no (forecasts, nowcasts, alerts, air quality) share
  * one kept-alive connection, so each doesn't pay for a TLS handshake; the
  * others get a connection of their own. Only from the weather task. This
- * drops it and its TLS buffers, for screens that don't ask MET. */
+ * parks it, for screens that don't ask MET. Replies are asked for
+ * compressed (gzip) and unpacked as they come. */
 void http_met_close(void);
 
 /* When the clock was set from a response's Date header (see

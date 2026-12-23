@@ -110,6 +110,7 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f‪-‮⁦-⁩]")
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 tlock = threading.Lock()
+decoding = threading.Lock()  # one picture at a time: a big one takes some 100 MB
 seen = {}  # (key id, nonce): when, for MAX_SKEW_S * 2
 shared_today = {}  # key id: times of the last day's shares
 
@@ -129,19 +130,45 @@ def locked():
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+class Unreadable(Exception):
+    """A data file that is there but can't be read."""
+
+
 def load(path):
+    """What `path` holds; {} only if there is no such file yet. One that is
+    there but can't be read is never taken as empty: the next save would
+    write that over it, and lose the approvals or the list of pictures (and
+    with admin.json, anyone at home could choose a new password). The
+    request fails instead, till someone has looked at the file; the one
+    before it is kept as <name>.bak."""
     try:
         with open(path, encoding="utf-8") as f:
             v = json.load(f)
-        return v if isinstance(v, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        raise Unreadable(f"{path} can't be read ({e}); the version before is {path}.bak") from e
+    if not isinstance(v, dict):
+        raise Unreadable(f"{path} isn't what it should be; the version before is {path}.bak")
+    return v
 
 
 def save(path, obj):
+    """`obj` as the new `path`, on the disk before it takes the old one's
+    place; the old one kept as <path>.bak."""
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    # Made as private as the file it replaces (admin.json is 0600).
+    mode = 0o600 if path.endswith("admin.json") else 0o644
+    for left in (tmp, path + ".bak.tmp"):  # by a save cut short: link() won't replace it
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(left)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    with contextlib.suppress(OSError):  # no old one, or a disk without links
+        os.link(path, path + ".bak.tmp")
+        os.replace(path + ".bak.tmp", path + ".bak")
     os.replace(tmp, path)
 
 
@@ -220,9 +247,12 @@ def picture(data):
     """The picture made anew: upright, at most OUT_W x OUT_H, RGB JPEG
     without metadata. None if it isn't a JPEG Pillow reads."""
     try:
-        with Image.open(io.BytesIO(data), formats=["JPEG"]) as im:
+        with decoding, Image.open(io.BytesIO(data), formats=["JPEG"]) as im:
             if im.width * im.height > MAX_PIXELS:
                 return None
+            # Decoded at 1/2, 1/4 or 1/8 size where that is still enough
+            # (square, as it may be turned below).
+            im.draft("RGB", (2 * OUT_W, 2 * OUT_W))
             im = ImageOps.exif_transpose(im).convert("RGB")
         im.thumbnail((OUT_W, OUT_H), Image.Resampling.LANCZOS)
         out = io.BytesIO()
@@ -702,7 +732,10 @@ def admin(args):
         sys.exit(usage)
     cmd, rest = args[0], args[1:]
     os.makedirs(PICS_DIR, exist_ok=True)
-    keys, index = load(KEYS_FILE), load(INDEX_FILE)
+    try:
+        keys, index = load(KEYS_FILE), load(INDEX_FILE)
+    except Unreadable as e:
+        sys.exit(f"Kan ikke lese dataene: {e}")
 
     def key(arg):
         kid = find_key(keys, arg)

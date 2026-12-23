@@ -25,6 +25,7 @@
 
 #define DEP_POLL_MS         30000
 #define DEP_RETRY_MS        15000
+#define DEP_JUST_MS         14000   /* just fetched: not asked again yet */
 #define DEP_REDRAW_S        15
 #define DEP_BODY_Y          64
 #define DEP_X               12
@@ -479,6 +480,17 @@ static void dep_updated_set(const fetch_stamp_t *at)
     }
 }
 
+/* Location `loc`'s kept departures onto the board (adapter lock held). */
+static void dep_show_kept(int loc)
+{
+    memcpy(s_dep_data, s_dep_cache[loc], sizeof(*s_dep_data));
+    s_dep_valid = true;
+    lv_label_set_text(g_status_label, "");
+    lv_obj_set_style_text_color(s_dep_updated, dep_dim_color(), 0);
+    dep_updated_set(&s_dep_at[loc]);
+    lv_obj_invalidate(s_dep_canvas);
+}
+
 /* Point the board at location `loc` (adapter lock held): its title and its
  * selection, and its last departures if they're recent - otherwise blank
  * until the first fetch for it lands. */
@@ -499,6 +511,27 @@ void departures_enter(int loc)
     lv_label_set_text(g_status_label, s_dep_valid ? "" : "Henter avganger...");
 }
 
+/* Fetch `loc`'s departures into the cache only, before the rotation comes. */
+void departures_prefetch(int loc)
+{
+    static EXT_RAM_BSS_ATTR entur_selection_t sel;
+    if (s_dep_cache[loc] == NULL || stamp_fresh(&s_dep_at[loc], DEP_JUST_MS) ||
+        !entur_parse_selection(g_cfg->departures[loc], &sel)) {
+        return;
+    }
+    const esp_err_t err = entur_client_fetch(&sel, s_dep_scratch);
+    if (err != ESP_OK) {
+        diag_fail(DIAG_DEPARTURES, err); /* asked again as the screen comes up */
+        return;
+    }
+    diag_ok(DIAG_DEPARTURES);
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        memcpy(s_dep_cache[loc], s_dep_scratch, sizeof(*s_dep_scratch));
+        stamp_now(&s_dep_at[loc]);
+        esp_lv_adapter_unlock();
+    }
+}
+
 /* Fetch `loc`'s departures and show them if the screen is still `for_view`.
  * Returns how long to wait before the next poll. */
 uint32_t departures_poll(int loc, int for_view)
@@ -508,6 +541,13 @@ uint32_t departures_poll(int loc, int for_view)
     static EXT_RAM_BSS_ATTR entur_selection_t sel;
     bool have = false;
     if (lock_for_view(for_view)) {
+        if (s_dep_cache[loc] != NULL && stamp_fresh(&s_dep_at[loc], DEP_JUST_MS)) {
+            /* Fetched ahead for the rotation, perhaps after the board came
+             * up with older ones. */
+            dep_show_kept(loc);
+            esp_lv_adapter_unlock();
+            return DEP_POLL_MS;
+        }
         sel = *s_dep_sel;
         have = true;
         if (sel.stop_count == 0) {

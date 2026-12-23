@@ -25,6 +25,8 @@ typedef struct {
     bool keep_alive_enable;
     esp_err_t (*crt_bundle_attach)(void *conf);
     int buffer_size;
+    int buffer_size_tx;
+    bool save_client_session;
 } esp_http_client_config_t;
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *config);
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t c, const char *key, const char *value);
@@ -34,6 +36,7 @@ esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t c, int timeout
 esp_err_t esp_http_client_delete_header(esp_http_client_handle_t c, const char *key);
 esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t c, const char *data, int len);
 esp_err_t esp_http_client_perform(esp_http_client_handle_t c);
+int64_t esp_http_client_get_content_length(esp_http_client_handle_t c);
 int esp_http_client_get_status_code(esp_http_client_handle_t c);
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c);
 esp_err_t esp_http_client_open(esp_http_client_handle_t c, int write_len);

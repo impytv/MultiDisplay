@@ -31,7 +31,11 @@ otains.hidden=!a||s.busy;otachk.disabled=s.busy;if(s.busy)setTimeout(U,1500)})
 .catch(e=>{otast.innerHTML='<small>Ikke tilgjengelig i oppsettmodus.</small>';otachk.disabled=true})}
 function P(u){otachk.disabled=true;otains.hidden=true;fetch(u,{method:'POST'}).then(()=>setTimeout(U,800))}
 otachk.onclick=()=>P('/ota/check');otains.onclick=()=>{if(confirm('Installere nå? Skjermen starter på nytt.'))P('/ota/install')};U();
-fetch('/scan').then(r=>r.json()).then(l=>{let d=document.getElementById('nets');l.forEach(n=>{let o=document.createElement('option');o.value=n.s;d.appendChild(o)})}).catch(e=>{});
+/* The networks in range, once the field is used, or at once where it
+is the first thing to fill in (the setup network): the scan takes 3 s, holds up
+the display's other pages and takes its radio off the network. */
+let scanned=false,scan=()=>{if(scanned)return;scanned=true;fetch('/scan').then(r=>r.json()).then(l=>{let d=document.getElementById('nets');l.forEach(n=>{let o=document.createElement('option');o.value=n.s;d.appendChild(o)})}).catch(e=>{scanned=false})},ssidIn=F.elements.ssid,ssidIx=ssidIn.closest('details:not([open])');
+ssidIn.addEventListener('focus',scan);if(!ssidIx)scan();
 let L=[...document.querySelectorAll('fieldset[data-loc]')];
 const N=(f,n)=>f.querySelector('[name='+n+f.dataset.loc+']');
 /* Each location: its summary line, and only the fields its screens need. */
@@ -123,15 +127,21 @@ F.addEventListener('input',e=>{if(!SQ(e.target))S()});F.addEventListener('change
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 /* Times: phones' number pads often have no ':', so 2230, 930, 22.30 and
 22,30 are taken as well and shown as 22:30 once the field is left. */
-const TM=['dimstart','dimend','otaat'];
+const TM=['dimstart','dimend','otaat','rp0from','rp0to','rp1from','rp1to'];
 function hm(v){let m=v.trim().match(/^(\d{1,2})[:.,]?(\d{2})$/);return m&&+m[1]<24&&+m[2]<60?m[1].padStart(2,'0')+':'+m[2]:null}
 TM.forEach(k=>{let x=F.querySelector('[name='+k+']');x.addEventListener('change',()=>{let t=hm(x.value);if(t!==null)x.value=t})});
+/* A link to a section folded away (the password warning) opens it. */
+document.querySelectorAll('a[href^="#"]').forEach(a=>{let d=a.hash&&document.querySelector('details'+a.hash);if(d)a.addEventListener('click',()=>d.open=true)});
 /* Checks before saving, shown by the field. */
 function X(el,msg){el.classList.add('bad');let s=document.createElement('span');s.className='err';s.textContent=msg;el.insertAdjacentElement('afterend',s);return el}
 F.addEventListener('submit',e=>{F.querySelectorAll('.err').forEach(x=>x.remove());F.querySelectorAll('.bad').forEach(x=>x.classList.remove('bad'));
 let bad=[];const num=v=>v.trim()!==''&&isFinite(+v.replace(',','.'));
 F.querySelectorAll('input[type=number]').forEach(x=>{if(x.closest('[hidden]'))return;let v=+x.value;
 if(x.value===''||v<+x.min||v>+x.max)bad.push(X(x,'Må være fra '+x.min+' til '+x.max+'.'))});
+[0,1].forEach(i=>{let x=F.querySelector('[name=rp'+i+'on]');if(!x.checked)return;
+let a=hm(F.querySelector('[name=rp'+i+'from]').value),y=F.querySelector('[name=rp'+i+'to]');
+if(a&&a===hm(y.value))bad.push(X(y,'Til må være et annet tidspunkt enn fra.'));
+if(!F.querySelector('[name^=rp'+i+'k]:checked'))bad.push(X(x.closest('.chk'),'Kryss av for minst én skjerm.'))});
 L.forEach(f=>{if(f.parentNode.hidden)return;let a=N(f,'lat'),o=N(f,'lon'),n=N(f,'name');
 if(!n.value.trim()&&!a.value.trim()&&!o.value.trim())return;
 if(!num(a.value)||Math.abs(+a.value.replace(',','.'))>90)bad.push(X(a,'Breddegrad fra -90 til 90.'));

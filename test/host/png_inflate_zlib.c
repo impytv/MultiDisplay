@@ -12,10 +12,10 @@ struct png_zs {
     uint8_t buf[4096]; /* smaller than tinfl's window, so rows span pieces */
 };
 
-png_zs_t *png_zs_open(void)
+png_zs_t *png_zs_open(bool raw)
 {
     png_zs_t *z = calloc(1, sizeof(*z));
-    if (z != NULL && inflateInit(&z->s) != Z_OK) {
+    if (z != NULL && inflateInit2(&z->s, raw ? -15 : 15) != Z_OK) {
         free(z);
         z = NULL;
     }

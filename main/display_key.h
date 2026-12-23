@@ -42,6 +42,9 @@ bool display_key_sign_request(const char *what, const char *method, const char *
  * (its address, ending in '/'), signed for `what` with the headers
  * X-Skjerm-Nokkel, -Tid, -Nonce and -Signatur; the body into *out (up to
  * out->max). The certificate is checked for https. ESP_ERR_INVALID_STATE
- * before the clock is set or without a key. */
+ * before the clock is set or without a key. Over a connection kept open
+ * till display_key_close: the weather task's only. */
 esp_err_t display_key_get(const char *what, const char *base, const char *path, int timeout_ms, http_buf_t *out,
                           const char *tag);
+/* Park that connection (http_kept_park). The weather task's. */
+void display_key_close(void);

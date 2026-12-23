@@ -280,7 +280,7 @@ uint32_t aurora_screen_poll(int loc, int for_view)
                 stamp_now(&s_at[loc]);
                 esp_lv_adapter_unlock();
             }
-            ESP_LOGI(TAG, "Aurora[%d] %s: %s, %d hours", loc, g_cfg->locations[loc].name,
+            ESP_LOGI(TAG, "Aurora[%d]: %s, %d hours", loc,
                      err == ESP_OK ? "new" : "unchanged", s_au[loc]->count);
         } else {
             diag_fail(DIAG_AURORA, err);

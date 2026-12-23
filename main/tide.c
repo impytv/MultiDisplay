@@ -373,8 +373,8 @@ uint32_t tide_poll(int loc, int for_view)
                 stamp_now(&s_at[loc]);
                 esp_lv_adapter_unlock();
             }
-            ESP_LOGI(TAG, "Tide[%d] %s: %s %s, %d high/low", loc, g_cfg->locations[loc].name,
-                     s_scratch->no_data ? "no data" : "from", s_scratch->station, s_scratch->extreme_count);
+            ESP_LOGI(TAG, "Tide[%d]: %s, %d high/low", loc,
+                     s_scratch->no_data ? "no data" : "fetched", s_scratch->extreme_count);
         } else {
             diag_fail(DIAG_TIDE, err);
             failed = true;

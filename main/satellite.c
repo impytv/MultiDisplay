@@ -253,7 +253,7 @@ lv_obj_t *satellite_build(lv_obj_t *screen)
             continue;
         }
         if (!loc_on_image(i)) {
-            ESP_LOGW(TAG, "%s isn't on the satellite image", g_cfg->locations[i].name);
+            ESP_LOGW(TAG, "Location %d isn't on the satellite image", i + 1);
             continue;
         }
         s_loc_use[i] = true;

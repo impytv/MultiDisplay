@@ -72,6 +72,16 @@ char *app_config_to_json_alarms(const app_config_t *c, bool secrets, const own_e
     cJSON_AddNumberToObject(rot, "per_screen_s", c->auto_dwell_s);
     cJSON_AddBoolToObject(rot, "overview", c->auto_overview);
     cJSON_AddBoolToObject(rot, "pause_at_night", c->auto_night_pause);
+    cJSON *plans = cJSON_AddArrayToObject(rot, "periods");
+    for (int i = 0; i < APP_ROT_PLANS; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddBoolToObject(o, "enabled", c->rot_plan[i].on);
+        cJSON_AddBoolToObject(o, "weekdays_only", c->rot_plan[i].workdays);
+        add_hhmm(o, "from", c->rot_plan[i].from);
+        add_hhmm(o, "to", c->rot_plan[i].to);
+        cJSON_AddNumberToObject(o, "screens", c->rot_plan[i].kinds); /* 1 << stop_kind_t */
+        cJSON_AddItemToArray(plans, o);
+    }
     cJSON_AddBoolToObject(root, "swipe_menu", c->swipe_nav);
 
     cJSON_AddStringToObject(root, "yr_email", c->yr_email);
@@ -288,6 +298,18 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
     get_u16(rot, "per_screen_s", &c->auto_dwell_s);
     get_bool(rot, "overview", &c->auto_overview);
     get_bool(rot, "pause_at_night", &c->auto_night_pause);
+    const cJSON *plans = cJSON_GetObjectItemCaseSensitive(rot, "periods");
+    for (int i = 0; cJSON_IsArray(plans) && i < APP_ROT_PLANS && i < cJSON_GetArraySize(plans); i++) {
+        const cJSON *o = cJSON_GetArrayItem(plans, i);
+        const cJSON *k = cJSON_GetObjectItemCaseSensitive(o, "screens");
+        get_bool(o, "enabled", &c->rot_plan[i].on);
+        get_bool(o, "weekdays_only", &c->rot_plan[i].workdays);
+        get_hhmm(o, "from", &c->rot_plan[i].from);
+        get_hhmm(o, "to", &c->rot_plan[i].to);
+        if (cJSON_IsNumber(k) && k->valuedouble >= 0 && k->valuedouble < (double)(1u << STOP_KINDS)) {
+            c->rot_plan[i].kinds = (uint32_t)k->valuedouble;
+        }
+    }
     get_bool(root, "swipe_menu", &c->swipe_nav);
     ok &= get_str(root, "yr_email", c->yr_email, sizeof(c->yr_email));
     if (!app_config_email_valid(c->yr_email)) {

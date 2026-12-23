@@ -1,6 +1,7 @@
 /* Sonos speakers on the display (see sonos_client.h): finding them, and
  * their UPnP control on port 1400. */
 
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,24 @@ static const char *TAG = "sonos";
 /* Spotify as a Sonos service: 2311 in most places, 3079 in some. */
 static const int SPOTIFY_SERVICES[] = { 2311, 3079 };
 
-/* The weather task's. */
+/* The state below is shared by the weather task (the Sonos screen) and the
+ * alarm task: each function that touches it holds s_use for all of its
+ * requests (USE()), as they come in twos and threes that belong together. */
+static SemaphoreHandle_t s_use;
+
+static bool use_begin(void)
+{
+    return xSemaphoreTakeRecursive(s_use, portMAX_DELAY) == pdTRUE;
+}
+
+static void use_end(const bool *held)
+{
+    if (*held) {
+        xSemaphoreGiveRecursive(s_use);
+    }
+}
+#define USE() __attribute__((cleanup(use_end), unused)) const bool in_use = use_begin()
+
 static http_buf_t s_resp = { .max = SO_REPLY_MAX };
 static int s_fault;              /* the last reply's UPnP error, 0 = none */
 static char s_last_ip[16];       /* a speaker that answered */
@@ -39,6 +57,13 @@ static int s_spotify_service;    /* the one Sonos took, 0 = not known yet */
 static SemaphoreHandle_t s_mu;
 static char s_known[SONOS_ROOMS_MAX][48];
 static int s_known_count;
+
+void sonos_client_init(void)
+{
+    s_use = xSemaphoreCreateRecursiveMutex();
+    s_mu = xSemaphoreCreateMutex();
+    assert(s_use != NULL && s_mu != NULL);
+}
 
 static esp_err_t on_event(esp_http_client_event_t *evt)
 {
@@ -164,7 +189,7 @@ static bool ssdp_find(char *ip, size_t ip_len)
                 inet_ntoa_r(from.sin_addr, ip, ip_len);
                 if (s_household[0] == '\0' && hh[0] != '\0') {
                     snprintf(s_household, sizeof(s_household), "%s", hh);
-                    ESP_LOGI(TAG, "Sonos household %s", s_household);
+                    ESP_LOGI(TAG, "Sonos household known");
                 }
                 found = true;
             }
@@ -191,6 +216,7 @@ static esp_err_t rooms_from(const char *ip, sonos_room_t *out, int max, int *cou
 
 esp_err_t sonos_get_rooms(sonos_room_t *out, int max, int *count)
 {
+    USE();
     *count = 0;
     esp_err_t err = ESP_FAIL;
     if (s_last_ip[0]) {
@@ -209,9 +235,6 @@ esp_err_t sonos_get_rooms(sonos_room_t *out, int max, int *count)
             ESP_LOGI(TAG, "Found %d rooms through %s", *count, ip);
         }
         snprintf(s_last_ip, sizeof(s_last_ip), "%s", ip);
-    }
-    if (s_mu == NULL) {
-        s_mu = xSemaphoreCreateMutex();
     }
     if (s_mu != NULL && xSemaphoreTake(s_mu, portMAX_DELAY)) {
         s_known_count = *count;
@@ -270,6 +293,7 @@ static bool play_mode(const sonos_room_t *room, bool *shuffle, int *repeat)
 
 esp_err_t sonos_get_now(const sonos_room_t *room, sonos_now_t *out)
 {
+    USE();
     static const char *const ACTIONS[] = { "GetTransportInfo", "GetPositionInfo", "GetMediaInfo",
                                            "GetCurrentTransportActions" };
     char *r[4] = { 0 };
@@ -284,7 +308,7 @@ esp_err_t sonos_get_now(const sonos_room_t *room, sonos_now_t *out)
                           ? sonos_parse_volume(s_resp.buf)
                           : -1;
         if (!sonos_parse_now(r[0], r[1], r[2], r[3], room->ip, out)) {
-            ESP_LOGW(TAG, "%s: not a reply", room->name);
+            ESP_LOGW(TAG, "%s: not a reply", room->ip);
             err = ESP_FAIL;
         } else if (out->queue && !play_mode(room, &out->shuffle, &out->repeat)) {
             out->queue = false; /* no buttons for a mode not known */
@@ -298,6 +322,7 @@ esp_err_t sonos_get_now(const sonos_room_t *room, sonos_now_t *out)
 
 esp_err_t sonos_get_state(const sonos_room_t *room, sonos_state_t *out)
 {
+    USE();
     const esp_err_t err = soap(room->ip, "AVTransport", "GetTransportInfo", INSTANCE);
     if (err != ESP_OK) {
         return err;
@@ -307,7 +332,8 @@ esp_err_t sonos_get_state(const sonos_room_t *room, sonos_state_t *out)
 
 esp_err_t sonos_join(const sonos_room_t *room, const char *coord_uuid)
 {
-    ESP_LOGI(TAG, "%s joins %s", room->name, coord_uuid);
+    USE();
+    ESP_LOGI(TAG, "%s joins a group", room->ip);
     char args[160];
     snprintf(args, sizeof(args), INSTANCE "<CurrentURI>x-rincon:%.31s</CurrentURI><CurrentURIMetaData>"
                                  "</CurrentURIMetaData>", coord_uuid);
@@ -316,12 +342,14 @@ esp_err_t sonos_join(const sonos_room_t *room, const char *coord_uuid)
 
 esp_err_t sonos_leave(const sonos_room_t *room)
 {
-    ESP_LOGI(TAG, "%s leaves its group", room->name);
+    USE();
+    ESP_LOGI(TAG, "%s leaves its group", room->ip);
     return soap(room->ip, "AVTransport", "BecomeCoordinatorOfStandaloneGroup", INSTANCE);
 }
 
 esp_err_t sonos_command(const sonos_room_t *room, sonos_cmd_t cmd, int value)
 {
+    USE();
     switch (cmd) {
     case SONOS_PLAY:
         return soap(room->ip, "AVTransport", "Play", INSTANCE "<Speed>1</Speed>");
@@ -360,6 +388,7 @@ esp_err_t sonos_command(const sonos_room_t *room, sonos_cmd_t cmd, int value)
 
 esp_err_t sonos_get_favorites(const sonos_room_t *room, sonos_fav_t *out, int max, int *count)
 {
+    USE();
     *count = 0;
     const esp_err_t err = soap(room->ip, "ContentDirectory", "Browse",
                                "<ObjectID>FV:2</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
@@ -379,6 +408,7 @@ esp_err_t sonos_get_favorites(const sonos_room_t *room, sonos_fav_t *out, int ma
 esp_err_t sonos_get_queue(const sonos_room_t *room, int start, sonos_track_t *out, int max, int *count,
                           int *total)
 {
+    USE();
     *count = *total = 0;
     char args[320];
     snprintf(args, sizeof(args),
@@ -401,7 +431,8 @@ esp_err_t sonos_get_queue(const sonos_room_t *room, int start, sonos_track_t *ou
 
 esp_err_t sonos_play_track(const sonos_room_t *room, int n)
 {
-    ESP_LOGI(TAG, "Playing the queue's track %d in %s", n, room->name);
+    USE();
+    ESP_LOGI(TAG, "Playing the queue's track %d on %s", n, room->ip);
     char args[192];
     /* The queue as what plays (it may play the radio), then the track. */
     snprintf(args, sizeof(args), INSTANCE "<CurrentURI>x-rincon-queue:%s#0</CurrentURI><CurrentURIMetaData>"
@@ -478,7 +509,8 @@ static esp_err_t play_uri(const sonos_room_t *room, const char *uri, const char 
 
 esp_err_t sonos_play_favorite(const sonos_room_t *room, const sonos_fav_t *fav)
 {
-    ESP_LOGI(TAG, "Playing favourite %s in %s", fav->title, room->name);
+    USE();
+    ESP_LOGI(TAG, "Playing a favourite on %s", room->ip);
     if (strncmp(fav->uri, "x-rincon-cpcontainer:", 21) == 0) {
         return play_queued(room, fav->uri, fav->meta); /* a playlist or album */
     }
@@ -488,7 +520,8 @@ esp_err_t sonos_play_favorite(const sonos_room_t *room, const sonos_fav_t *fav)
 esp_err_t sonos_play_radio(const sonos_room_t *room, const sonos_radio_t *radio, const char *art,
                            const char *pausable)
 {
-    ESP_LOGI(TAG, "Playing %s in %s", radio->name, room->name);
+    USE();
+    ESP_LOGI(TAG, "Playing %s on %s", radio->name, room->ip);
     char uri[160];
     char *meta = malloc(1024);
     if (meta == NULL) {
@@ -518,7 +551,8 @@ esp_err_t sonos_radio_status(const sonos_room_t *room, const char *uri, int skip
 
 esp_err_t sonos_play_spotify(const sonos_room_t *room, const char *spotify_uri)
 {
-    ESP_LOGI(TAG, "Playing %s in %s", spotify_uri, room->name);
+    USE();
+    ESP_LOGI(TAG, "Playing from Spotify on %s", room->ip);
     char uri[160];
     char *meta = malloc(1024);
     if (meta == NULL) {
@@ -573,6 +607,7 @@ esp_err_t sonos_get_image(const char *url, uint32_t keep_s, unsigned char **data
 
 void sonos_client_release(void)
 {
+    USE();
     http_buf_free(&s_resp);
 }
 

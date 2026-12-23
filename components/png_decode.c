@@ -343,7 +343,7 @@ bool png_decode_square(const uint8_t *png, size_t len, uint16_t *out, int side, 
                 }
             }
         } else if (memcmp(type, "IDAT", 4) == 0) {
-            if (z == NULL && (z = png_zs_open()) == NULL) {
+            if (z == NULL && (z = png_zs_open(false)) == NULL) {
                 break;
             }
             if (zs == 0 && (zs = png_zs_feed(z, d, clen, take, g)) < 0) {

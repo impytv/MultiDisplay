@@ -529,9 +529,85 @@ static char *build_calendar(char *p, char *end, const app_config_t *cfg)
 
 /* Build the full page into a heap buffer (caller frees). The locations come
  * first; everything else is in collapsed sections. */
+/* The screens one for the display, as SCREENS has a location's: which are
+ * shown, for the rotation's periods. */
+static bool kind_shown(const app_config_t *c, int kind)
+{
+    switch (kind) {
+    case STOP_OVERVIEW:   return c->ov_show;
+    case STOP_CALENDAR:   return c->cal_show;
+    case STOP_MONTH:      return c->mon_show;
+    case STOP_CLOCK:      return c->clk_show;
+    case STOP_SPOTIFY:    return c->sp_show;
+    case STOP_SONOS:      return c->so_show;
+    case STOP_SAT_EUROPE: return c->sat_show;
+    case STOP_ISS:        return c->iss_show;
+    case STOP_PICTURES:   return c->pic_show;
+    case STOP_ALARM:      return c->al_show;
+    default:              break;
+    }
+    static const uint16_t BIT[STOP_KINDS] = {
+        [STOP_WEATHER] = APP_SHOW_WEATHER, [STOP_WEEK] = APP_SHOW_WEEK, [STOP_RADAR] = APP_SHOW_RADAR,
+        [STOP_SHIPS] = APP_SHOW_SHIPS, [STOP_RAIN] = APP_SHOW_RAIN, [STOP_DEPARTURES] = APP_SHOW_DEPARTURES,
+        [STOP_AIR] = APP_SHOW_AIR, [STOP_TIDE] = APP_SHOW_TIDE, [STOP_SAT] = APP_SHOW_SAT,
+        [STOP_ROAD] = APP_SHOW_ROAD, [STOP_AURORA] = APP_SHOW_AURORA,
+    };
+    for (int i = 0; i < c->location_count; i++) {
+        if (c->show[i] & BIT[kind]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The rotation's periods (app_rot_plan_t): the times, the days and the
+ * kinds of screen, those shown now or ticked before. */
+static char *build_plans(char *p, char *end, const app_config_t *cfg)
+{
+    static const struct {
+        uint8_t kind;
+        const char *label;
+    } KIND[] = {
+        { STOP_OVERVIEW, "Oversikt" }, { STOP_CALENDAR, "Kalender" }, { STOP_MONTH, "M&aring;nedskalender" },
+        { STOP_CLOCK, "Klokke" }, { STOP_SPOTIFY, "Spotify" }, { STOP_SONOS, "Sonos" },
+        { STOP_SAT_EUROPE, "Europa" }, { STOP_ISS, "ISS" }, { STOP_PICTURES, "Bilder" }, { STOP_ALARM, "Alarmer" },
+        { STOP_WEATHER, "V&aelig;r neste to dager" }, { STOP_WEEK, "V&aelig;r neste 7 dager" },
+        { STOP_RADAR, "Fly" }, { STOP_SHIPS, "Skip" }, { STOP_RAIN, "Nedb&oslash;r" },
+        { STOP_DEPARTURES, "Avganger" }, { STOP_AIR, "Luft" }, { STOP_TIDE, "Tidevann" },
+        { STOP_SAT, "Satellittbilde" }, { STOP_ROAD, "Trafikk" }, { STOP_AURORA, "Nordlys" },
+    };
+    _Static_assert(sizeof(KIND) / sizeof(KIND[0]) == STOP_KINDS, "every kind of screen");
+    for (int i = 0; i < APP_ROT_PLANS; i++) {
+        const app_rot_plan_t *r = &cfg->rot_plan[i];
+        p = buf_append(p, end,
+                       "<fieldset><legend>Egne skjermer %s</legend>"
+                       "<div class=chk><label><input type=checkbox name=rp%don value=1%s>Bruk</label>"
+                       "<label><input type=checkbox name=rp%dwd value=1%s>Bare mandag til fredag</label></div>"
+                       "<div class=row><div><label>Fra</label><input name=rp%dfrom inputmode=numeric maxlength=5 "
+                       "value=%02u:%02u></div><div><label>Til</label><input name=rp%dto inputmode=numeric maxlength=5 "
+                       "value=%02u:%02u></div></div><div class=chk>",
+                       i == 0 ? "i en del av d&oslash;gnet" : "i en annen del", i, r->on ? " checked" : "", i,
+                       r->workdays ? " checked" : "", i, r->from / 60, r->from % 60, i, r->to / 60, r->to % 60);
+        for (size_t k = 0; k < sizeof(KIND) / sizeof(KIND[0]); k++) {
+            const bool on = r->kinds & (1u << KIND[k].kind);
+            if (on || kind_shown(cfg, KIND[k].kind)) {
+                p = buf_append(p, end, "<label><input type=checkbox name=rp%dk%u value=1%s>%s</label>", i,
+                               KIND[k].kind, on ? " checked" : "", KIND[k].label);
+            }
+        }
+        p = buf_append(p, end, "</div></fieldset>");
+    }
+    return buf_append(p, end,
+                      "<small>I tidsrommet g&aring;r det automatiske byttet bare mellom skjermene som er krysset av "
+                      "her, for eksempel avganger og trafikk om morgenen og kalender og bilder om kvelden, ogs&aring; "
+                      "de som ellers ikke er med. Skjermer for et sted vises for alle stedene som har dem. Resten av "
+                      "d&oslash;gnet gjelder de vanlige valgene. En skjerm du nettopp har sl&aring;tt p&aring;, kommer "
+                      "med i listen n&aring;r du har lagret.</small>");
+}
+
 static char *build_page(const app_config_t *cfg)
 {
-    const size_t cap = 64 * 1024; /* PSRAM (over CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); the page is ~42 KB */
+    const size_t cap = 80 * 1024; /* PSRAM (over CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); the page is ~56 KB */
     char *buf = malloc(cap);
     if (!buf) {
         return NULL;
@@ -546,6 +622,11 @@ static char *build_page(const app_config_t *cfg)
     p = buf_append(p, end, "</h1><p>%s%s</p><form method=post action=/save id=cf novalidate>",
                   s_nav ? "<a href=/>&larr; Navigasjon</a> &middot; " : "",
                   s_portal ? "" : "<a href=/hendelser>Bursdager og hendelser</a>");
+    if (!s_portal && cfg->web_pass[0] == '\0') {
+        p = buf_append(p, end, "<div class=warn><b>Oppsettsiden har ikke passord.</b> Alle p&aring; hjemmenettet kan "
+                               "endre innstillingene og hente WiFi-passordet i en sikkerhetskopi. Sett et passord "
+                               "under <a href=#tilgang>Tilgang og passord</a>.</div>");
+    }
 
     /* Locations. */
     p = buf_append(p, end, "%s", PAGE_LOC_INTRO);
@@ -697,14 +778,17 @@ static char *build_page(const app_config_t *cfg)
                   "skjerm som er krysset av for <i>i automatisk bytte</i> (under stedene og "
                   "<i>Andre skjermer</i>), og blir st&aring;ende s&aring; lenge p&aring; hver. Et trykk stopper "
                   "det til skjermen har v&aelig;rt i fred s&aring; lenge igjen. 0 minutter sl&aring;r det "
-                  "av.</small></details>",
+                  "av.</small>",
                   APP_CONFIG_AUTO_IDLE_MIN_MAX, cfg->auto_idle_min,
                   APP_CONFIG_AUTO_DWELL_S_MIN, APP_CONFIG_AUTO_DWELL_S_MAX, cfg->auto_dwell_s,
                   cfg->auto_night_pause ? " checked" : "");
 
+    p = build_plans(p, end, cfg);
+    p = buf_append(p, end, "</details>");
+
     /* Access and passwords, collapsed - open in the setup portal, where
      * the WiFi is what's being set up. */
-    p = buf_append(p, end, "<details class=sec%s><summary>Tilgang og passord</summary>",
+    p = buf_append(p, end, "<details class=sec%s id=tilgang><summary>Tilgang og passord</summary>",
                   s_sta_up ? "" : " open");
     p = buf_append(p, end, "<label>WiFi-nett</label>"
                   "<input name=ssid list=nets autocomplete=off value=\"");
@@ -975,6 +1059,11 @@ static web_hdr_t read_hdr(httpd_req_t *req, const char *name, char *buf, size_t 
  * the 403 has been sent. See web_auth_host_ok. */
 static bool host_ok(httpd_req_t *req)
 {
+    /* On every answer, as each request comes through here: no other site
+     * may show these pages in a frame and have them clicked. */
+    httpd_resp_set_hdr(req, "Content-Security-Policy", "frame-ancestors 'none'");
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     if (s_portal) {
         return true;
     }
@@ -1733,6 +1822,31 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         }
         cfg->auto_night_pause = form_field(body, "autonight", val, sizeof(val)) ? 1 : 0;
     }
+    for (int i = 0; i < APP_ROT_PLANS; i++) {
+        app_rot_plan_t *r = &cfg->rot_plan[i];
+        char name[12], t[8];
+        int m;
+        snprintf(name, sizeof(name), "rp%dfrom", i);
+        if (!form_field(body, name, t, sizeof(t))) {
+            continue; /* a form without them */
+        }
+        if ((m = form_hhmm(t)) >= 0) {
+            r->from = (uint16_t)m;
+        }
+        snprintf(name, sizeof(name), "rp%dto", i);
+        if (form_field(body, name, t, sizeof(t)) && (m = form_hhmm(t)) >= 0) {
+            r->to = (uint16_t)m;
+        }
+        snprintf(name, sizeof(name), "rp%don", i);
+        r->on = form_field(body, name, val, sizeof(val)) ? 1 : 0;
+        snprintf(name, sizeof(name), "rp%dwd", i);
+        r->workdays = form_field(body, name, val, sizeof(val)) ? 1 : 0;
+        r->kinds = 0;
+        for (int k = 0; k < STOP_KINDS; k++) {
+            snprintf(name, sizeof(name), "rp%dk%d", i, k);
+            r->kinds |= form_field(body, name, val, sizeof(val)) ? 1u << k : 0;
+        }
+    }
     /* The display's name: made into a host name; blank keeps the old one. */
     char devname[APP_CONFIG_DEVNAME_MAX * 2];
     if (form_field(body, "devname", devname, sizeof(devname))) {
@@ -2286,6 +2400,7 @@ static void start_web_server(void)
      * and restore handlers call the OTA functions, which memory-map flash
      * and assert on a PSRAM stack (see main.c, yr_weather). */
     config.max_uri_handlers = 56; /* room for a few more than are registered */
+    config.max_resp_headers = 14; /* host_ok sets 3, twice for a POST; the rest the handlers' */
     config.lru_purge_enable = true;
     config.uri_match_fn = httpd_uri_match_wildcard;
     /* lwIP has 16 sockets (sdkconfig); the server takes these and 3 of its
@@ -2553,6 +2668,9 @@ static bool sta_try_connect(const app_config_t *cfg)
            strnlen(cfg->wifi_pass, sizeof(wc.sta.password)));
     wc.sta.threshold.authmode = cfg->wifi_pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    /* The strongest of the network's access points, not the first heard. */
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
@@ -2560,7 +2678,7 @@ static bool sta_try_connect(const app_config_t *cfg)
     esp_netif_set_hostname(s_sta_netif, s_hostname);
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    ESP_LOGI(TAG, "Connecting to SSID '%s'...", cfg->wifi_ssid);
+    ESP_LOGI(TAG, "Connecting to the WiFi..."); /* not its name: the log goes with error reports */
     EventBits_t bits = xEventGroupWaitBits(s_events, BIT_CONNECTED, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(STA_CONNECT_TIMEOUT_MS));
     if (bits & BIT_CONNECTED) {

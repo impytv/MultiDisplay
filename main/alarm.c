@@ -8,17 +8,19 @@
  * changed in another browser meanwhile is refused rather than the wrong
  * alarm changed.
  *
- * The weather task rings them (alarm_service), dark or not, whatever
- * screen is on show: an alarm due since it last looked is started - the
+ * A task of their own rings them (alarm_task), dark or not, whatever screen
+ * is on show and however long the weather task waits for a server: an alarm due since it last looked is started - the
  * room taken out of any group, so it plays alone, the volume set, then the
  * channel's own stream (not the update site's pausable copy, so an alarm
  * doesn't hang on the Pi). A start that fails is tried again for some
  * minutes. After a restart, alarms due in the last few minutes still ring;
  * the time last looked is kept over a restart (RTC memory), so none rings
- * twice.
+ * twice - and with it a snooze, a start being tried again, a fade-in and
+ * the ring on show, which go on after it. The nightly restart waits for
+ * them (alarm_busy).
  *
  * A volume can rise from a start volume to the alarm's over a fade-in time
- * (the weather task sets it every few seconds). A ring lights the display
+ * (set every few seconds). A ring lights the display
  * and shows the alarm screen with "Slumre" (nine minutes) and "Stopp". A
  * ring can be skipped ("Hopp over neste"), and all paused till a date.
  *
@@ -27,7 +29,7 @@
  * channel at that volume in that room ("Test"), and stops it again
  * ("Stopp") - as after an alarm has rung. As on the music screens the
  * buttons are only drawn: the tap layer hands touches here (alarm_tap),
- * and the weather task talks to the speakers. */
+ * and the alarm task talks to the speakers. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,9 +38,13 @@
 
 #include "esp_attr.h"
 #include "esp_http_server.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_crc.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include "alarm.h"
 #include "alarm_sched.h"
@@ -61,7 +67,9 @@ static const char *TAG = "alarm";
 #define AL_POLL_MS    30000
 #define AL_NOTE_MS    15000
 #define AL_CMD_MS     15000            /* a tap not seen to in this long is dropped */
-#define AL_RTC_MAGIC  0xA1A2B0C5u
+#define AL_RTC_MAGIC  0xA1A2B0C6u
+#define AL_STACK      (10 * 1024)      /* PSRAM: the task neither writes flash nor maps it */
+#define AL_ROUND_MS   15000            /* at least this often: the clock may be set meanwhile */
 #define AL_FADE_STEP_S 3               /* a fade-in's volume set at most this often */
 #define AL_FAIL_S     (12 * 3600)      /* an alarm that didn't start is shown so for this long */
 
@@ -72,7 +80,7 @@ static int s_n;
 static volatile uint32_t s_gen = 1;
 static volatile int32_t s_pause_day; /* alarm_pause_load(); 0 = none */
 
-/* Ringing; the weather task's. */
+/* Ringing; the alarm task's. */
 static time_t s_checked;            /* alarms due up to this have been seen to */
 static time_t s_pending[ALARM_MAX]; /* due, not started yet; 0 = none */
 static time_t s_retry_at[ALARM_MAX];
@@ -88,8 +96,41 @@ typedef struct {
     sonos_room_t room;
 } fade_t;
 static EXT_RAM_BSS_ATTR fade_t s_fade[ALARM_MAX];
-RTC_NOINIT_ATTR static uint32_t s_rtc_magic;
-RTC_NOINIT_ATTR static int64_t s_rtc_checked;
+/* What goes on after a restart; crc over the rest. An alarm is known again
+ * by the CRC of its settings. */
+typedef struct {
+    uint32_t magic;
+    int8_t ring; /* s_ring */
+    int64_t checked, pending[ALARM_MAX];
+    uint32_t id[ALARM_MAX];
+    fade_t fade[ALARM_MAX];
+    sonos_room_t ring_room;
+    uint32_t crc;
+} rtc_t;
+RTC_NOINIT_ATTR static rtc_t s_rtc;
+static bool s_restored;         /* s_pending and s_fade are from before a restart */
+static volatile bool s_going;   /* alarm_busy() */
+static TaskHandle_t s_task;
+
+static uint32_t rtc_crc(const rtc_t *r)
+{
+    return esp_rom_crc32_le(0, (const uint8_t *)r, offsetof(rtc_t, crc));
+}
+
+static uint32_t alarm_id(const alarm_t *a)
+{
+    alarm_t x = *a;
+    x.skip_at = 0;
+    return esp_rom_crc32_le(0, (const uint8_t *)&x, sizeof(x));
+}
+
+/* Have the alarm task look now. Any task. */
+static void wake(void)
+{
+    if (s_task != NULL) {
+        xTaskNotifyGive(s_task);
+    }
+}
 
 static const char *const DAY_SHORT_HTML[7] = { "Man", "Tir", "Ons", "Tor", "Fre", "L&oslash;r", "S&oslash;n" };
 static const char *const WDAY_NAME[7] = { "s\xC3\xB8ndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag",
@@ -97,12 +138,16 @@ static const char *const WDAY_NAME[7] = { "s\xC3\xB8ndag", "mandag", "tirsdag", 
 static const char *const MONTH[12] = { "januar", "februar", "mars", "april", "mai", "juni", "juli",
                                        "august", "september", "oktober", "november", "desember" };
 
+static void restore(void);
+
 void alarm_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     s_n = alarm_load(s_al);
     s_pause_day = alarm_pause_load();
     ESP_LOGI(TAG, "%d alarm(s)%s", s_n, s_pause_day ? ", paused" : "");
+    sonos_client_init();
+    restore();
 }
 
 /* A copy of the alarms; their count. */
@@ -150,7 +195,7 @@ static void when_text(time_t t, time_t now, char *out, size_t len)
 }
 
 /* --------------------------------------------------------------------------
- * The speakers (weather task)
+ * The speakers (alarm task)
  * ------------------------------------------------------------------------ */
 
 static EXT_RAM_BSS_ATTR sonos_room_t s_rooms[SONOS_ROOMS_MAX];
@@ -173,7 +218,7 @@ static esp_err_t start(const alarm_t *a, int vol, sonos_room_t *room)
         r = strcmp(s_rooms[i].name, a->room) == 0 ? i : -1;
     }
     if (r < 0) {
-        ESP_LOGW(TAG, "No room %s among %d", a->room, n);
+        ESP_LOGW(TAG, "The alarm's room isn't among the %d found", n);
         return ESP_ERR_NOT_FOUND;
     }
     *room = s_rooms[r];
@@ -214,6 +259,94 @@ static uint32_t s_note_tick;
 static time_t s_fail_at[ALARM_MAX];
 static EXT_RAM_BSS_ATTR char s_fail_why[ALARM_MAX][96];
 static void show(void);
+static lv_obj_t *s_root; /* the alarm screen, NULL if it isn't shown */
+
+/* What was under way before a restart (alarm_init: no other task yet). */
+static void restore(void)
+{
+    if (s_rtc.magic != AL_RTC_MAGIC || s_rtc.crc != rtc_crc(&s_rtc)) {
+        memset(&s_rtc, 0, sizeof(s_rtc));
+        return;
+    }
+    s_checked = (time_t)s_rtc.checked;
+    s_restored = true;
+    memcpy(s_pending_al, s_al, sizeof(s_pending_al));
+    s_pending_gen = s_gen;
+    for (int i = 0; i < s_n; i++) {
+        if (s_rtc.id[i] != alarm_id(&s_al[i])) {
+            continue; /* changed: by a backup restored, say */
+        }
+        s_pending[i] = (time_t)s_rtc.pending[i];
+        s_fade[i] = s_rtc.fade[i];
+        if (s_rtc.ring == i) {
+            s_play[i] = (playing_t){ .on = true, .room = s_rtc.ring_room };
+            s_ring = g_cfg->al_show ? i : -1;
+        }
+    }
+}
+
+/* The clock known after a restart: what is too long ago dropped. */
+static void restored_check(time_t now)
+{
+    const bool old = s_checked > now || now - s_checked >= 3600;
+    if (old) {
+        s_checked = now - AL_CATCHUP_S;
+    }
+    for (int i = 0; i < ALARM_MAX; i++) {
+        if (s_pending[i] != 0 && (now - s_pending[i] >= AL_RETRY_S || s_pending[i] - now > ALARM_SNOOZE_S)) {
+            s_pending[i] = 0;
+        }
+        s_retry_at[i] = s_pending[i] > now ? s_pending[i] : 0; /* snoozed: not before then */
+        if (s_fade[i].on && (s_fade[i].t0 > now || now - s_fade[i].t0 > s_fade[i].dur + 60)) {
+            s_fade[i].on = false;
+        }
+        if (s_pending[i] != 0 || s_fade[i].on) {
+            ESP_LOGI(TAG, "Alarm %d goes on after the restart: %s", i + 1,
+                     s_pending[i] > now ? "snoozed" : s_pending[i] ? "being started" : "fading in");
+        }
+    }
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        for (int i = 0; i < ALARM_MAX; i++) {
+            s_snooze_at[i] = s_pending[i] > now ? s_pending[i] : 0;
+            s_play[i].on &= !old; /* the ring on show */
+        }
+        show();
+        esp_lv_adapter_unlock();
+    }
+}
+
+/* What is under way, into RTC memory, and whether anything is. */
+static void keep(const alarm_t *al, int n)
+{
+    static EXT_RAM_BSS_ATTR rtc_t r;
+    memset(&r, 0, sizeof(r));
+    r.magic = AL_RTC_MAGIC;
+    r.checked = s_checked;
+    r.ring = -1;
+    bool going = false;
+    for (int i = 0; i < n; i++) {
+        r.id[i] = alarm_id(&al[i]);
+        r.pending[i] = s_pending[i];
+        r.fade[i] = s_fade[i];
+        going |= s_pending[i] != 0 || s_fade[i].on;
+    }
+    if (esp_lv_adapter_lock(-1) == ESP_OK) {
+        if (s_ring >= 0 && s_play[s_ring].on) {
+            r.ring = (int8_t)s_ring;
+            r.ring_room = s_play[s_ring].room;
+            going = true;
+        }
+        esp_lv_adapter_unlock();
+    }
+    r.crc = rtc_crc(&r);
+    memcpy(&s_rtc, &r, sizeof(r));
+    s_going = going;
+}
+
+bool alarm_busy(void)
+{
+    return s_going;
+}
 
 /* Why a start failed, for the screen. */
 static void err_text(esp_err_t err, const alarm_t *a, char *out, size_t len)
@@ -233,7 +366,7 @@ static void note_err(esp_err_t err, const alarm_t *a)
     s_note_tick = lv_tick_get();
 }
 
-/* Alarm i, due at `due`, gave up starting (weather task): said on its card
+/* Alarm i, due at `due`, gave up starting (alarm task): said on its card
  * for AL_FAIL_S, and the display lit on the alarm screen, so a sleeper
  * waking later sees why there was no radio. */
 static void failed(int i, time_t due, esp_err_t err, const alarm_t *a)
@@ -247,7 +380,7 @@ static void failed(int i, time_t due, esp_err_t err, const alarm_t *a)
     app_alarm_wake();
 }
 
-/* An alarm rang (weather task): its Stopp, and its ring shown on a lit
+/* An alarm rang (alarm task): its Stopp, and its ring shown on a lit
  * alarm screen. */
 static void started(int i, const sonos_room_t *room)
 {
@@ -255,7 +388,8 @@ static void started(int i, const sonos_room_t *room)
         s_play[i] = (playing_t){ .on = true, .tick = lv_tick_get(), .room = *room };
         s_snooze_at[i] = 0;
         s_fail_at[i] = 0;
-        s_ring = i;
+        /* Without an alarm screen there is no panel to take away again. */
+        s_ring = s_root != NULL ? i : -1;
         s_note[0] = '\0';
         show();
         esp_lv_adapter_unlock();
@@ -316,7 +450,7 @@ static bool same_alarm(const alarm_t *a, const alarm_t *b)
     return memcmp(&x, &y, sizeof(x)) == 0;
 }
 
-/* Weather task: s_pending and s_fade (by the list's place) brought to the
+/* Alarm task: s_pending and s_fade (by the list's place) brought to the
  * list `al` of generation `gen`. Those pending or fading are kept with
  * their alarm where it is still there unchanged (by content: its place may
  * have moved), dropped where it was changed or deleted - s_checked has
@@ -372,17 +506,21 @@ static void pending_sync(const alarm_t *al, int n, uint32_t gen)
     }
 }
 
-void alarm_service(bool sonos_shown)
+/* Every round: start the alarms that are due (with the screen dark too),
+ * and step the fade-ins. */
+static void service(void)
 {
     const time_t now = time(NULL);
     if (now < PLAUSIBLE_EPOCH_S || s_lock == NULL) {
         return;
     }
-    if (s_checked == 0) {
-        const bool kept = s_rtc_magic == AL_RTC_MAGIC && s_rtc_checked <= now && now - s_rtc_checked < 3600;
-        s_checked = kept ? (time_t)s_rtc_checked : now - AL_CATCHUP_S;
+    if (s_restored) {
+        s_restored = false;
+        restored_check(now);
+    } else if (s_checked == 0) {
+        s_checked = now - AL_CATCHUP_S;
     }
-    static EXT_RAM_BSS_ATTR alarm_t al[ALARM_MAX]; /* the weather task's; its stack is 9 KB */
+    static EXT_RAM_BSS_ATTR alarm_t al[ALARM_MAX]; /* the alarm task's */
     uint32_t gen;
     const int n = copy_alarms(al, &gen);
     pending_sync(al, n, gen);
@@ -392,16 +530,15 @@ void alarm_service(bool sonos_shown)
             ESP_LOGI(TAG, "Alarm %d (%02u:%02u) left out: %s", i + 1, al[i].hour, al[i].minute,
                      al[i].skip_at == (uint32_t)due ? "skipped" : "paused");
         } else if (due != 0 && due <= now) {
-            ESP_LOGI(TAG, "Alarm %d (%02u:%02u) rings: %s in %s at %u%%", i + 1, al[i].hour, al[i].minute,
-                     al[i].radio, al[i].room, al[i].volume);
+            ESP_LOGI(TAG, "Alarm %d (%02u:%02u) rings: %s at %u%%", i + 1, al[i].hour, al[i].minute,
+                     al[i].radio, al[i].volume);
             s_pending[i] = due;
             s_retry_at[i] = 0;
             s_pending_al[i] = al[i];
         }
     }
     s_checked = now;
-    s_rtc_checked = now;
-    s_rtc_magic = AL_RTC_MAGIC;
+    keep(al, n); /* before the speakers: a restart meanwhile starts them again */
 
     bool used = false;
     for (int i = 0; i < n; i++) {
@@ -432,12 +569,14 @@ void alarm_service(bool sonos_shown)
         const esp_err_t err = sonos_get_rooms(s_rooms, SONOS_ROOMS_MAX, &count);
         ESP_LOGI(TAG, "Looked for speakers for the page: %d room(s) (%s)", count, esp_err_to_name(err));
     }
-    if (used && !sonos_shown) {
+    if (used) {
         sonos_client_release();
+        keep(al, n);
     }
 }
 
-uint32_t alarm_wait_ms(void)
+/* The ms till service() has something to do. */
+static uint32_t next_ms(void)
 {
     const time_t now = time(NULL);
     if (now < PLAUSIBLE_EPOCH_S || s_lock == NULL) {
@@ -494,12 +633,12 @@ typedef struct {
     lv_obj_t *card, *time, *days, *what, *vol, *next, *btn, *btn_label;
 } card_t;
 
-static lv_obj_t *s_root, *s_empty, *s_note_label, *s_pause_label;
+static lv_obj_t *s_empty, *s_note_label, *s_pause_label;
 static lv_obj_t *s_ring_panel, *s_ring_time, *s_ring_what, *s_ring_vol;
 static card_t s_card[ALARM_MAX];
 static lv_color_t s_muted; /* the cards' "Neste" line */
 static big_clock_t s_clock;
-/* Under the adapter lock: the buttons pressed, for the weather task. */
+/* Under the adapter lock: the buttons pressed, for the alarm task. */
 typedef enum { CMD_NONE, CMD_TEST, CMD_STOP, CMD_SNOOZE } cmd_t;
 static cmd_t s_cmd[ALARM_MAX];
 static bool s_busy[ALARM_MAX]; /* a command on its way */
@@ -806,7 +945,7 @@ bool alarm_tap(int x, int y)
             s_busy[i] = true;
             s_ring = -1; /* the panel away at once */
             show();
-            app_wake_poll();
+            wake();
         }
         if (i >= 0 && s_ring == i) { /* beside the buttons: the panel away, the radio left playing */
             s_ring = -1;
@@ -826,7 +965,7 @@ bool alarm_tap(int x, int y)
                 s_cmd_tick[i] = lv_tick_get();
                 s_busy[i] = true;
                 show();
-                app_wake_poll();
+                wake();
             }
             return true;
         }
@@ -834,12 +973,14 @@ bool alarm_tap(int x, int y)
     return false;
 }
 
-uint32_t alarm_poll(int for_view)
+/* The buttons pressed, seen to; and whether the ring on show was stopped
+ * elsewhere, asked every AL_POLL_MS. */
+static void commands(void)
 {
     cmd_t cmds[ALARM_MAX];
-    static EXT_RAM_BSS_ATTR playing_t play[ALARM_MAX]; /* the weather task's */
+    static EXT_RAM_BSS_ATTR playing_t play[ALARM_MAX]; /* the alarm task's */
     if (esp_lv_adapter_lock(-1) != ESP_OK) {
-        return AL_POLL_MS;
+        return;
     }
     const uint32_t tick = lv_tick_get();
     for (int i = 0; i < ALARM_MAX; i++) {
@@ -875,11 +1016,11 @@ uint32_t alarm_poll(int for_view)
             err = ESP_OK;
             if (play[i].on) { /* else deleted or timed out meanwhile: nothing of ours to stop */
                 err = sonos_command(&play[i].room, SONOS_STOP, 0);
-                ESP_LOGI(TAG, "Alarm %d %s in %s: %s", i + 1, cmds[i] == CMD_SNOOZE ? "snoozed" : "stopped",
-                         play[i].room.name, esp_err_to_name(err));
+                ESP_LOGI(TAG, "Alarm %d %s: %s", i + 1, cmds[i] == CMD_SNOOZE ? "snoozed" : "stopped",
+                         esp_err_to_name(err));
             }
             if (cmds[i] == CMD_SNOOZE && i < n) {
-                /* Rung again as one due then (alarm_service). */
+                /* Rung again as one due then (service). */
                 snooze = now + ALARM_SNOOZE_S;
                 s_pending[i] = snooze;
                 s_retry_at[i] = snooze;
@@ -909,10 +1050,12 @@ uint32_t alarm_poll(int for_view)
     }
     /* The ring stopped elsewhere (the Sonos app, the speaker's own button):
      * the panel away. Asked once the radio has had time to start. */
+    static uint32_t asked;
     if (ring >= 0 && ring < ALARM_MAX && cmds[ring] == CMD_NONE && play[ring].on &&
-        tick - play[ring].tick >= AL_POLL_MS) {
+        tick - play[ring].tick >= AL_POLL_MS && tick - asked >= AL_POLL_MS) {
+        asked = tick;
         sonos_state_t st;
-        static uint32_t seen_playing; /* the ring (its start tick) seen playing; the weather task's */
+        static uint32_t seen_playing; /* the ring (its start tick) seen playing; the alarm task's */
         used = true;
         const esp_err_t gerr = sonos_get_state(&play[ring].room, &st);
         if (gerr == ESP_OK && st == SONOS_PLAYING) {
@@ -921,7 +1064,7 @@ uint32_t alarm_poll(int for_view)
         /* Only once it has played: a stream that never started stays up
          * with Slumre and Stopp. */
         if (gerr == ESP_OK && (st == SONOS_STOPPED || st == SONOS_PAUSED) && seen_playing == play[ring].tick) {
-            ESP_LOGI(TAG, "Alarm %d stopped in %s from elsewhere", ring + 1, play[ring].room.name);
+            ESP_LOGI(TAG, "Alarm %d stopped from elsewhere", ring + 1);
             s_fade[ring].on = false;
             if (esp_lv_adapter_lock(-1) == ESP_OK) {
                 if (s_ring == ring && s_play[ring].on && s_play[ring].tick == play[ring].tick) {
@@ -934,7 +1077,38 @@ uint32_t alarm_poll(int for_view)
     }
     if (used) {
         sonos_client_release();
+        keep(al, n);
+        if (esp_lv_adapter_lock(-1) == ESP_OK) {
+            show();
+            esp_lv_adapter_unlock();
+        }
     }
+}
+
+static void alarm_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        commands();
+        service();
+        const uint32_t ms = next_ms();
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms < AL_ROUND_MS ? ms : AL_ROUND_MS));
+    }
+}
+
+void alarm_start(void)
+{
+    /* Above the weather task: a forecast being parsed doesn't hold up a
+     * ring. The stack is some 10 KB that internal memory can't spare. */
+    if (xTaskCreateWithCaps(alarm_task, "alarm", AL_STACK, NULL, tskIDLE_PRIORITY + 2, &s_task,
+                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        ESP_LOGE(TAG, "No memory for the alarm task: no alarm will ring");
+        s_task = NULL;
+    }
+}
+
+uint32_t alarm_poll(int for_view)
+{
     if (lock_for_view(for_view)) {
         show();
         esp_lv_adapter_unlock();
@@ -1160,7 +1334,7 @@ static esp_err_t send_page(httpd_req_t *req, const form_t *f, const char *ok)
     const int n_rooms = sonos_known_rooms(rooms, SONOS_ROOMS_MAX);
     if (n_rooms == 0) {
         s_want_rooms = true;
-        app_wake_poll();
+        wake();
         p = buf_append(p, end,
                        "<p><small>Leter etter Sonos-h&oslash;yttalere. Last siden p&aring; nytt om litt for &aring; "
                        "f&aring; dem i listen.</small></p>");
@@ -1341,10 +1515,10 @@ static esp_err_t h_save(httpd_req_t *req)
         }
         return send_page(req, &f, NULL);
     }
-    ESP_LOGI(TAG, "%s alarm: %02u:%02u days 0x%02x every %u, %s in %s at %u%%%s",
-             f.idx >= 0 ? "Changed an" : "Added an", a->hour, a->minute, a->days, a->every, a->radio, a->room,
+    ESP_LOGI(TAG, "%s alarm: %02u:%02u days 0x%02x every %u, %s at %u%%%s",
+             f.idx >= 0 ? "Changed an" : "Added an", a->hour, a->minute, a->days, a->every, a->radio,
              a->volume, a->on ? "" : " (off)");
-    app_wake_poll();
+    wake();
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         show();
         esp_lv_adapter_unlock();
@@ -1394,7 +1568,7 @@ static esp_err_t h_delete(httpd_req_t *req)
         show();
         esp_lv_adapter_unlock();
     }
-    app_wake_poll();
+    wake();
     return see_other(req, "/alarmer?ok=2");
 }
 
@@ -1437,7 +1611,7 @@ static esp_err_t h_skip(httpd_req_t *req)
         show();
         esp_lv_adapter_unlock();
     }
-    app_wake_poll();
+    wake();
     return see_other(req, skip ? "/alarmer?ok=3" : "/alarmer?ok=4");
 }
 
@@ -1477,7 +1651,7 @@ static esp_err_t h_pause(httpd_req_t *req)
         show();
         esp_lv_adapter_unlock();
     }
-    app_wake_poll();
+    wake();
     return see_other(req, day ? "/alarmer?ok=5" : "/alarmer?ok=6");
 }
 

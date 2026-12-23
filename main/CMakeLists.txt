@@ -63,6 +63,7 @@ idf_component_register(
         "../components/sat_client.c"
         "../components/aurora_client.c"
         "../components/http_util.c"
+        "../components/gunzip.c"
         "../components/ota_writer.c"
         "../components/restart.c"
         "../components/chip_temp.c"

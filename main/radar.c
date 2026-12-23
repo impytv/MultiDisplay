@@ -1844,8 +1844,8 @@ static void coast_render(const app_location_t *at, int range)
     free(buf);
     free(pts);
     coast_fill_water();
-    ESP_LOGI(TAG, "Coastline around %s (%s, %s): %d line(s) in tiles %d-%d x %d-%d%s",
-             at->name, at->lat, at->lon, lines, r0, r1, c0, c1, complete ? "" : " - incomplete, redone next poll");
+    ESP_LOGI(TAG, "Coastline: %d line(s) in tiles %d-%d x %d-%d%s",
+             lines, r0, r1, c0, c1, complete ? "" : " - incomplete, redone next poll");
 
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         s_coast_at = at;

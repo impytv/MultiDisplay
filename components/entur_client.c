@@ -202,7 +202,7 @@ bool entur_parse_selection(const char *text, entur_selection_t *out)
  * ------------------------------------------------------------------------ */
 
 static http_buf_t s_resp = { .max = ENTUR_MAX_RESPONSE_LEN };
-static esp_http_client_handle_t s_client;
+static http_kept_t s_kept; /* the weather task's */
 
 static esp_err_t http_event_handler(esp_http_client_event_t *evt)
 {
@@ -214,10 +214,7 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
 
 void entur_client_close(void)
 {
-    if (s_client != NULL) {
-        esp_http_client_cleanup(s_client);
-        s_client = NULL;
-    }
+    http_kept_park(&s_kept);
 }
 
 /* One POST of `body`; returns the HTTP status, or -1 on transport error.
@@ -225,8 +222,8 @@ void entur_client_close(void)
 static int post_query(const char *body, bool *reused)
 {
     http_buf_reset(&s_resp);
-    *reused = (s_client != NULL);
-    if (s_client == NULL) {
+    *reused = s_kept.client != NULL && s_kept.open;
+    if (s_kept.client == NULL) {
         esp_http_client_config_t cfg = {
             .url = ENTUR_JP_URL,
             .method = HTTP_METHOD_POST,
@@ -234,22 +231,24 @@ static int post_query(const char *body, bool *reused)
             .timeout_ms = ENTUR_HTTP_TIMEOUT_MS,
             .keep_alive_enable = true,
             .crt_bundle_attach = esp_crt_bundle_attach,
+            .save_client_session = true, /* resumed after a parking */
         };
-        s_client = esp_http_client_init(&cfg);
-        if (s_client == NULL) {
+        s_kept.client = esp_http_client_init(&cfg);
+        if (s_kept.client == NULL) {
             return -1;
         }
-        esp_http_client_set_header(s_client, "Content-Type", "application/json");
-        esp_http_client_set_header(s_client, "ET-Client-Name", ENTUR_CLIENT_NAME);
+        esp_http_client_set_header(s_kept.client, "Content-Type", "application/json");
+        esp_http_client_set_header(s_kept.client, "ET-Client-Name", ENTUR_CLIENT_NAME);
     }
-    esp_http_client_set_post_field(s_client, body, (int)strlen(body));
-    esp_err_t err = esp_http_client_perform(s_client);
+    esp_http_client_set_post_field(s_kept.client, body, (int)strlen(body));
+    esp_err_t err = esp_http_client_perform(s_kept.client);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "request failed: %s", esp_err_to_name(err));
-        entur_client_close();
+        http_kept_drop(&s_kept);
         return -1;
     }
-    return esp_http_client_get_status_code(s_client);
+    s_kept.open = true;
+    return esp_http_client_get_status_code(s_kept.client);
 }
 
 /* --------------------------------------------------------------------------

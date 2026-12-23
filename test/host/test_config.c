@@ -487,4 +487,53 @@ void test_config(void)
     test_nvs_clear();
     app_config_load(&c);
     CHECK(!c.clk_in);
+
+    /* The rotation's periods: weekday mornings, and over midnight. */
+    app_config_t r = { .rot_plan = { { 1, 1, 6 * 60, 9 * 60, 1u << STOP_ROAD },
+                                     { 1, 1, 22 * 60, 60, 1u << STOP_CLOCK } } };
+    CHECK_INT(app_config_rot_kinds(&r, 1, 6 * 60), 1 << STOP_ROAD);
+    CHECK_INT(app_config_rot_kinds(&r, 1, 9 * 60), 0);
+    CHECK_INT(app_config_rot_kinds(&r, 0, 7 * 60), 0); /* Sunday */
+    CHECK_INT(app_config_rot_kinds(&r, 5, 23 * 60), 1 << STOP_CLOCK);
+    CHECK_INT(app_config_rot_kinds(&r, 6, 30), 1 << STOP_CLOCK); /* Friday's */
+    CHECK_INT(app_config_rot_kinds(&r, 1, 30), 0);               /* Sunday's */
+    CHECK_INT(app_config_rot_kinds(&r, 6, 60), 0);
+    r.rot_plan[0].on = 0;
+    CHECK_INT(app_config_rot_kinds(&r, 1, 6 * 60), 0);
+
+    /* Saved and loaded, and in the backup. */
+    test_nvs_clear();
+    app_config_load(&a);
+    CHECK(!a.rot_plan[0].on && a.rot_plan[0].from == 6 * 60);
+    a.rot_plan[1] = (app_rot_plan_t){ 1, 0, 1300, 1350, 1u << STOP_AURORA | 1 };
+    CHECK(app_config_save(&a) == ESP_OK);
+    app_config_load(&b);
+    CHECK(memcmp(a.rot_plan, b.rot_plan, sizeof(a.rot_plan)) == 0);
+    char jerr[96];
+    char *js = app_config_to_json(&a, false, NULL, 0);
+    memset(b.rot_plan, 0, sizeof(b.rot_plan));
+    CHECK(app_config_from_json(js, &b, NULL, NULL, jerr, sizeof(jerr)));
+    CHECK(memcmp(a.rot_plan, b.rot_plan, sizeof(a.rot_plan)) == 0);
+    cJSON_free(js);
+
+    /* The screen last on show, found again when the screens have changed. */
+    snprintf(a.locations[0].lat, sizeof(a.locations[0].lat), "59.9");
+    snprintf(a.locations[0].lon, sizeof(a.locations[0].lon), "10.7");
+    a.locations[1] = a.locations[0];
+    snprintf(a.locations[1].lat, sizeof(a.locations[1].lat), "60.4");
+    const uint8_t kinds[] = { STOP_OVERVIEW, STOP_WEATHER, STOP_ROAD, STOP_WEATHER, STOP_ROAD };
+    const int8_t locs[] = { -1, 0, 0, 1, 1 };
+    nvs_handle_t vh;
+    test_nvs_clear();
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 0);
+    CHECK(nvs_open("multidisplay", NVS_READWRITE, &vh) == ESP_OK);
+    CHECK(nvs_set_u8(vh, "view", 3) == ESP_OK); /* a number: 1.47 */
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 3);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 3), 0);
+    CHECK(app_config_save_last_view(STOP_ROAD, &a.locations[1]) == ESP_OK);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 4);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 4), 2);     /* that place gone: the first road */
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 2), 0);
+    CHECK(app_config_save_last_view(STOP_OVERVIEW, NULL) == ESP_OK);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 0);
 }

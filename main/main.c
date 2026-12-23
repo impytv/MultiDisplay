@@ -27,6 +27,7 @@
 #include "alarm.h"
 #include "aurora_screen.h"
 #include "departures.h"
+#include "display_key.h"
 #include "air.h"
 #include "calendar.h"
 #include "month.h"
@@ -151,6 +152,7 @@ static uint32_t s_last_touch_ms;
 static bool s_auto_running;
 static uint32_t s_auto_switch_ms;
 static TaskHandle_t s_yr_task;
+static int s_saved_view; /* the screen the last boot was left on */
 
 /* One full-screen container per kind of screen; only one is visible. */
 static lv_obj_t *s_detail_root;   /* a location's weather */
@@ -179,6 +181,31 @@ static lv_obj_t *s_offline_label; /* "Ingen WiFi" / "Ingen internett" in a corne
 static void night_timer_cb(lv_timer_t *t);
 static void nightly_housekeeping(void);
 static bool s_firmware_kept; /* see keep_firmware */
+
+/* Crashes in quick succession, counted over the restarts (RTC memory): the
+ * screen last chosen comes back after each, so one that crashes the display
+ * would do so for ever. After CRASH_LOOP of them, each within CRASH_QUICK_S
+ * of its start, it starts on the first screen, with the rotation off till
+ * a touch, and says so. */
+#define CRASH_LOOP    3
+#define CRASH_QUICK_S (10 * 60)
+#define CRASH_MAGIC   0x4B524153u
+RTC_NOINIT_ATTR static uint32_t s_crash_magic, s_crash_count;
+static volatile bool s_safe_start;
+
+/* At start: whether this is such a loop. */
+static bool crash_loop(void)
+{
+    const esp_reset_reason_t why = esp_reset_reason();
+    const bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT ||
+                         why == ESP_RST_WDT || wd_caused_boot();
+    if (s_crash_magic != CRASH_MAGIC || !crashed) {
+        s_crash_magic = CRASH_MAGIC;
+        s_crash_count = 0;
+    }
+    s_crash_count += crashed ? 1 : 0;
+    return s_crash_count >= CRASH_LOOP;
+}
 
 /* Light the screen (or not), and on lighting have the weather task poll at
  * once rather than at the end of its slow wait (DARK_POLL_MS). LVGL
@@ -782,6 +809,7 @@ static void screen_touch_cb(lv_event_t *e)
      * another idle period. */
     s_last_touch_ms = lv_tick_get();
     s_auto_running = false;
+    s_safe_start = false;
 
     /* Switched off for the night: a touch only lights it (see night_timer_cb). */
     if (!s_backlight_on) {
@@ -846,6 +874,44 @@ static bool stop_in_rotation(int i)
     return (g_cfg->auto_show[st->loc] & bit[st->kind]) != 0;
 }
 
+/* The screen the rotation goes to from the one on show: the next of those
+ * for this part of the day (app_config_rot_kinds), or if none of these is
+ * shown, of the usual ones. The one on show if there is no other. */
+static int rotation_next(void)
+{
+    const time_t now = time(NULL);
+    uint32_t kinds = 0;
+    if (now > PLAUSIBLE_EPOCH_S) {
+        struct tm lt;
+        localtime_r(&now, &lt);
+        kinds = app_config_rot_kinds(g_cfg, lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
+    }
+    const int from = g_view_index;
+    for (int k = 1; kinds != 0 && k <= s_stop_count; k++) {
+        const int next = (from + k) % s_stop_count;
+        if (kinds & (1u << s_stops[next].kind)) {
+            return next;
+        }
+    }
+    for (int k = 1; k <= s_stop_count; k++) {
+        const int next = (from + k) % s_stop_count;
+        if (stop_in_rotation(next)) {
+            return next;
+        }
+    }
+    return from;
+}
+
+/* Whether the rotation is held on the screen on show: */
+static bool rotation_held(void)
+{
+    return s_nav != NULL ||                               /* the screen menu is open */
+           alarm_ringing() ||                             /* its Slumre and Stopp stay */
+           (s_night_dim && g_cfg->auto_night_pause) ||    /* nobody's watching (and fetch for one screen only) */
+           !s_backlight_on ||                             /* nothing to see, and each switch would fetch */
+           s_safe_start;                                  /* crashed again and again: see crash_loop */
+}
+
 /* Once a second: after auto_idle_min minutes without a touch, move on to the
  * next screen in the rotation, then again every auto_dwell_s seconds until
  * the next touch - except while the screen is dimmed for the night, if so
@@ -854,19 +920,7 @@ static void auto_rotate_timer_cb(lv_timer_t *t)
 {
     (void)t;
     const uint32_t now = lv_tick_get();
-    if (now - s_last_touch_ms < (uint32_t)g_cfg->auto_idle_min * 60000u || s_nav != NULL) {
-        return;
-    }
-    /* An alarm ringing: its Slumre and Stopp stay. */
-    if (alarm_ringing()) {
-        return;
-    }
-    /* Nobody's watching at night: stay put (and fetch for one screen only). */
-    if (s_night_dim && g_cfg->auto_night_pause) {
-        return;
-    }
-    /* Switched off: nothing to see, and each switch would fetch. */
-    if (!s_backlight_on) {
+    if (now - s_last_touch_ms < (uint32_t)g_cfg->auto_idle_min * 60000u || rotation_held()) {
         return;
     }
     if (s_auto_running && now - s_auto_switch_ms < (uint32_t)g_cfg->auto_dwell_s * 1000u) {
@@ -880,14 +934,47 @@ static void auto_rotate_timer_cb(lv_timer_t *t)
     }
     s_auto_running = true;
     s_auto_switch_ms = now;
-    for (int k = 1; k <= s_stop_count; k++) {
-        int next = (g_view_index + k) % s_stop_count;
-        if (stop_in_rotation(next)) {
-            if (next != g_view_index) {
-                view_switch(next, true);
-            }
-            return;
-        }
+    const int next = rotation_next();
+    if (next != g_view_index) {
+        view_switch(next, true);
+    }
+}
+
+/* Departures and traffic take some seconds to fetch, of the 30 or so they
+ * are on show for: fetched this long before the rotation comes to them. */
+#define PREFETCH_MS      10000
+/* Not with less free than this: what the screen on show needs goes first. */
+#define PREFETCH_PSRAM   (256 * 1024)
+#define PREFETCH_PICTURE (640 * 1024) /* the camera's: 300 KB, and as much again to decode it */
+#define PREFETCH_DRAM    (40 * 1024)
+
+/* Weather task: the ms till the next screen should be fetched ahead (0 or
+ * less: now); INT32_MAX if there is nothing to fetch ahead. */
+static int32_t prefetch_in(void)
+{
+    if (!s_auto_running || rotation_held()) {
+        return INT32_MAX;
+    }
+    const uint8_t kind = s_stops[rotation_next()].kind;
+    if (kind != STOP_DEPARTURES && kind != STOP_ROAD) {
+        return INT32_MAX;
+    }
+    const int32_t dwell = (int32_t)g_cfg->auto_dwell_s * 1000;
+    const int32_t left = dwell - (int32_t)(lv_tick_get() - s_auto_switch_ms);
+    return left - (dwell / 2 < PREFETCH_MS ? dwell / 2 : PREFETCH_MS);
+}
+
+static void prefetch(void)
+{
+    const view_stop_t next = s_stops[rotation_next()];
+    const size_t psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (psram < PREFETCH_PSRAM || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < PREFETCH_DRAM) {
+        return;
+    }
+    if (next.kind == STOP_DEPARTURES) {
+        departures_prefetch(next.loc);
+    } else if (next.kind == STOP_ROAD) {
+        road_prefetch(next.loc, s_stops[g_view_index].kind != STOP_ROAD && psram >= PREFETCH_PICTURE);
     }
 }
 
@@ -1288,6 +1375,9 @@ static void night_timer_cb(lv_timer_t *t)
 {
     (void)t;
     nightly_housekeeping();
+    if (s_crash_count != 0 && esp_timer_get_time() > CRASH_QUICK_S * 1000000LL) {
+        s_crash_count = 0; /* this start has lasted */
+    }
     if (s_night_dim && g_cfg->night_off && s_backlight_on && !alarm_ringing() &&
         lv_tick_get() - s_last_touch_ms > g_cfg->night_wake_min * 60u * 1000u) {
         backlight(false);
@@ -1300,6 +1390,9 @@ static void night_timer_cb(lv_timer_t *t)
     } else if (!clock_is_set() && esp_timer_get_time() > CLOCK_WARN_US) {
         /* Built-in font: no "ø", hence the plain spelling. */
         lv_label_set_text(s_offline_label, LV_SYMBOL_WARNING " Klokken er ikke stilt");
+        lv_obj_clear_flag(s_offline_label, LV_OBJ_FLAG_HIDDEN);
+    } else if (s_safe_start) {
+        lv_label_set_text(s_offline_label, LV_SYMBOL_WARNING " Startet trygt etter flere krasj");
         lv_obj_clear_flag(s_offline_label, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_offline_label, LV_OBJ_FLAG_HIDDEN);
@@ -1321,7 +1414,7 @@ static void nightly_housekeeping(void)
         localtime_r(&next_nightly_reboot, &lt);
         ESP_LOGI(TAG, "Nightly reboot scheduled for %04d-%02d-%02d %02d:%02d local",
                  lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min);
-    } else if (now_wall >= next_nightly_reboot) {
+    } else if (now_wall >= next_nightly_reboot && !alarm_busy()) { /* else once it is stopped, or over */
         ESP_LOGW(TAG, "Nightly maintenance reboot (%02d:00 local)", NIGHTLY_REBOOT_HOUR);
         restart_device();
     }
@@ -1330,7 +1423,7 @@ static void nightly_housekeeping(void)
      * once this firmware is kept, as a restart on trial would undo it - by
      * the flag, since firmware_on_trial() maps flash and this task's stack
      * is in PSRAM. */
-    if (s_firmware_kept && theme_season_changed()) {
+    if (s_firmware_kept && !alarm_busy() && theme_season_changed()) {
         ESP_LOGW(TAG, "Christmas season %s - restarting for its decorations", theme_christmas() ? "over" : "begun");
         restart_device();
     }
@@ -1394,6 +1487,7 @@ static void close_clients(void)
     rain_client_close();
     entur_client_close();
     http_met_close();
+    display_key_close();
 }
 
 static void yr_weather_task(void *arg)
@@ -1413,6 +1507,7 @@ static void yr_weather_task(void *arg)
     events_add_handlers();
     pictures_add_handlers();
     alarm_add_handlers();
+    alarm_start();
     sonos_events_add_handler();
     diag_start();
     report_start();
@@ -1426,7 +1521,8 @@ static void yr_weather_task(void *arg)
 
 
     int active_view = -1; /* -1 forces a first render; else == g_view_index */
-    int saved_view = app_config_load_last_view();
+    int saved_view = s_saved_view;
+    int prefetched = -1; /* the view something was fetched ahead from */
     TickType_t view_since = 0; /* when active_view was switched to */
     bool refetch_sel = false;
 
@@ -1440,6 +1536,7 @@ static void yr_weather_task(void *arg)
         if (want_view != active_view) {
             const bool first = (active_view < 0);
             active_view = want_view;
+            prefetched = -1;
             view_since = xTaskGetTickCount();
             /* A tap to a weather screen refetches its forecast even if the
              * cache isn't stale yet; the rotation, passing by every few
@@ -1475,6 +1572,7 @@ static void yr_weather_task(void *arg)
             }
             if (stop->kind != STOP_ROAD) {
                 road_release();
+                display_key_close();
             }
             if (stop->kind != STOP_OVERVIEW && stop->kind != STOP_WEATHER && stop->kind != STOP_WEEK &&
                 stop->kind != STOP_AIR) {
@@ -1527,9 +1625,6 @@ static void yr_weather_task(void *arg)
                          (unsigned)(free_after - free_before));
             }
         }
-
-        /* The alarms ring whatever is on show, and in the dark. */
-        alarm_service(stop->kind == STOP_SONOS);
 
         uint32_t wait_ms;
         const bool dark = !s_backlight_on && !firmware_on_trial();
@@ -1629,21 +1724,33 @@ static void yr_weather_task(void *arg)
          * power cycle, crash - comes back showing the screen last picked by
          * tap instead of the overview, save it once it has been shown for
          * LAST_VIEW_SAVE_MS: waking for that alone, not to poll again. */
-        /* Round again in time for the next alarm. */
-        const uint32_t alarm_ms = alarm_wait_ms();
-        wait_ms = alarm_ms < wait_ms ? alarm_ms : wait_ms;
+        /* NVE's warnings come over it only every so often: not kept open. */
+        if (stop->kind != STOP_ROAD) {
+            display_key_close();
+        }
         const TickType_t poll_at = xTaskGetTickCount() + pdMS_TO_TICKS(wait_ms);
         for (;;) {
             const TickType_t now = xTaskGetTickCount();
             const bool unsaved = !s_view_auto && active_view != saved_view;
             if (unsaved && now - view_since >= pdMS_TO_TICKS(LAST_VIEW_SAVE_MS)) {
-                app_config_save_last_view((uint8_t)active_view);
+                app_config_save_last_view(stop->kind,
+                                          stop_is_global(stop->kind) ? NULL : &g_cfg->locations[stop->loc]);
                 saved_view = active_view;
+                continue;
+            }
+            const int32_t ahead = prefetched == active_view ? INT32_MAX : prefetch_in();
+            if (ahead <= 0) {
+                prefetched = active_view;
+                prefetch();
+                wd_weather_beat();
                 continue;
             }
             TickType_t left = poll_at - now;
             if ((int32_t)left <= 0) {
                 break;
+            }
+            if (ahead != INT32_MAX && pdMS_TO_TICKS(ahead) + 1 < left) {
+                left = pdMS_TO_TICKS(ahead) + 1;
             }
             if (unsaved) {
                 const TickType_t save_in = view_since + pdMS_TO_TICKS(LAST_VIEW_SAVE_MS) - now;
@@ -1738,6 +1845,7 @@ void app_main(void)
     g_cfg = heap_caps_calloc(1, sizeof(*g_cfg), MALLOC_CAP_SPIRAM);
     assert(g_cfg != NULL);
     app_config_load(g_cfg);
+    app_config_log(g_cfg);
     hash_setup_password();
     events_init();
     alarm_init();
@@ -1749,13 +1857,25 @@ void app_main(void)
 
     /* Resume on whatever screen was showing before this boot (see
      * app_config_save_last_view) rather than always starting at the
-     * overview. Clamped in case the location count shrank since. */
+     * overview - or on the alarm that was ringing, or if it keeps crashing,
+     * on the first. */
     build_stops();
     weather_init();
-    g_view_index = app_config_load_last_view();
-    if (g_view_index >= s_stop_count) {
-        g_view_index = 0;
+    uint8_t kinds[sizeof(s_stops) / sizeof(s_stops[0])];
+    int8_t locs[sizeof(s_stops) / sizeof(s_stops[0])];
+    int alarm_stop = -1;
+    for (int i = 0; i < s_stop_count; i++) {
+        kinds[i] = s_stops[i].kind;
+        locs[i] = stop_is_global(s_stops[i].kind) ? -1 : (int8_t)s_stops[i].loc;
+        alarm_stop = s_stops[i].kind == STOP_ALARM ? i : alarm_stop;
     }
+    s_saved_view = app_config_find_last_view(g_cfg, kinds, locs, s_stop_count);
+    s_safe_start = crash_loop();
+    if (s_safe_start) {
+        ESP_LOGE(TAG, "Crashed %u times in a row soon after starting: on the first screen, the rotation off",
+                 (unsigned)s_crash_count);
+    }
+    g_view_index = s_safe_start ? 0 : alarm_ringing() && alarm_stop >= 0 ? alarm_stop : s_saved_view;
 
     const esp_lv_adapter_rotation_t rotation = ESP_LV_ADAPTER_ROTATE_0;
     const esp_lv_adapter_tear_avoid_mode_t tear_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT_RGB;

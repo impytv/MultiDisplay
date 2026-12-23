@@ -290,7 +290,7 @@ uint32_t air_poll(int loc, int for_view)
                 stamp_now(&s_q_at[loc]);
                 esp_lv_adapter_unlock();
             }
-            ESP_LOGI(TAG, "Air quality[%d] %s: %s", loc, g_cfg->locations[loc].name,
+            ESP_LOGI(TAG, "Air quality[%d]: %s", loc,
                      err == ESP_OK ? "fetched" : "unchanged");
         } else {
             diag_fail(DIAG_AIR, err);

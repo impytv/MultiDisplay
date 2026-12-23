@@ -17,4 +17,8 @@ void departures_enter(int loc);
  * wait in ms before the next poll. Weather task. */
 uint32_t departures_poll(int loc, int for_view);
 
+/* Weather task: have `loc`'s departures ready before the rotation shows
+ * them. */
+void departures_prefetch(int loc);
+
 #endif

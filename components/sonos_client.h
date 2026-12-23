@@ -290,6 +290,10 @@ esp_err_t sonos_get_image(const char *url, uint32_t keep_s, unsigned char **data
 /* Give back the replies' buffer, on another screen. */
 void sonos_client_release(void);
 
+/* Once, before any of the above that talks to a speaker. They may then be
+ * called from any task: one waits for another's requests to be done. */
+void sonos_client_init(void);
+
 /* ---- Events (UPnP GENA), on the display (the weather task) ---- */
 
 #define SONOS_SID_MAX 64

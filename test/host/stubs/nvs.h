@@ -19,3 +19,7 @@ esp_err_t nvs_set_u8(nvs_handle_t h, const char *key, uint8_t v);
 esp_err_t nvs_set_u16(nvs_handle_t h, const char *key, uint16_t v);
 esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out);
 esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t v);
+/* Test control: the free entries nvs_get_stats tells of. */
+extern size_t g_nvs_free;
+typedef struct { size_t used_entries, free_entries, available_entries, total_entries, namespace_count; } nvs_stats_t;
+esp_err_t nvs_get_stats(const char *part, nvs_stats_t *st);

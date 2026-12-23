@@ -139,6 +139,16 @@ static void sanitize_view_settings(app_config_t *c)
     c->auto_overview = c->auto_overview ? 1 : 0;
     c->ov_show = c->ov_show ? 1 : 0;
     c->auto_night_pause = c->auto_night_pause ? 1 : 0;
+    for (int i = 0; i < APP_ROT_PLANS; i++) {
+        app_rot_plan_t *r = &c->rot_plan[i];
+        r->on = r->on ? 1 : 0;
+        r->workdays = r->workdays ? 1 : 0;
+        r->kinds &= (1u << STOP_KINDS) - 1;
+        if (r->from >= 24 * 60 || r->to >= 24 * 60) {
+            r->on = 0;
+            r->from = r->to = 0;
+        }
+    }
     c->ota_auto = c->ota_auto ? 1 : 0;
     c->screen_ctl = c->screen_ctl ? 1 : 0;
     c->nav_page = c->nav_page ? 1 : 0;
@@ -252,6 +262,8 @@ static void seed_defaults(app_config_t *out)
     out->text_px = APP_CONFIG_TEXT_PX_DEFAULT;
     out->auto_dwell_s = APP_CONFIG_AUTO_DWELL_S_DEFAULT;
     out->auto_night_pause = 1;
+    out->rot_plan[0] = (app_rot_plan_t){ .workdays = 1, .from = 6 * 60, .to = 9 * 60 };
+    out->rot_plan[1] = (app_rot_plan_t){ .from = 17 * 60, .to = 22 * 60 };
     out->ov_show = 1;
     out->nav_page = 1;
     out->swipe_nav = 1;
@@ -440,6 +452,11 @@ esp_err_t app_config_load(app_config_t *out)
     nvs_get_u8(h, "shdl", &out->share_dl); /* nothing downloaded if never saved */
     load_str(h, "shgrp", out->share_groups, sizeof(out->share_groups));
     load_str(h, "shnick", out->share_nick, sizeof(out->share_nick));
+    size_t plan_len = sizeof(out->rot_plan);
+    app_rot_plan_t plans[APP_ROT_PLANS];
+    if (nvs_get_blob(h, "rotplans", plans, &plan_len) == ESP_OK && plan_len == sizeof(plans)) {
+        memcpy(out->rot_plan, plans, sizeof(plans)); /* the defaults, off, if never saved */
+    }
     nvs_get_u8(h, "clkout", &out->clk_out); /* the first location if never saved */
     nvs_get_u16(h, "tempoff", (uint16_t *)&out->temp_offset_dc); /* uncalibrated if never saved */
     if (!clkin_saved) {
@@ -453,65 +470,93 @@ esp_err_t app_config_load(app_config_t *out)
     nvs_close(h);
     sanitize_view_settings(out);
 
-    ESP_LOGI(TAG, "loaded: ssid='%s', %u location(s), first='%s' (%s, %s), %s theme, "
-             "fonts %u px%s / %u px%s, BarentsWatch credentials %s, yr contact '%s', setup password %s",
-             out->wifi_ssid, out->location_count, out->locations[0].name,
-             out->locations[0].lat, out->locations[0].lon,
-             out->theme == APP_THEME_DARK ? "dark" : "light",
-             out->title_px, out->title_bold ? " bold" : "", out->text_px, out->text_bold ? " bold" : "",
-             (out->ais_client_id[0] && out->ais_client_secret[0]) ? "set" : "missing",
-             out->yr_email, out->web_pass[0] ? "set" : "none");
+    return ESP_OK;
+}
+
+void app_config_log(const app_config_t *cfg)
+{
+    ESP_LOGI(TAG, "%u location(s), %s theme, fonts %u px%s / %u px%s, BarentsWatch credentials %s, "
+             "yr contact %s, setup password %s", cfg->location_count, cfg->theme == APP_THEME_DARK ? "dark" : "light",
+             cfg->title_px, cfg->title_bold ? " bold" : "", cfg->text_px, cfg->text_bold ? " bold" : "",
+             (cfg->ais_client_id[0] && cfg->ais_client_secret[0]) ? "set" : "missing",
+             cfg->yr_email[0] ? "set" : "none", cfg->web_pass[0] ? "set" : "none");
     ESP_LOGI(TAG, "overview %s; auto rotation: after %u min idle, %u s per screen, overview %s, %s at night",
-             out->ov_show ? "shown" : "not shown", out->auto_idle_min, out->auto_dwell_s,
-             out->auto_overview ? "included" : "not included",
-             out->auto_night_pause ? "paused" : "running");
-    ESP_LOGI(TAG, "firmware updates: %s from '%s'; name '%s'; screen control %s", out->ota_auto ? "automatic" : "manual",
-             out->ota_url, out->device_name, out->screen_ctl ? "on" : "off");
+             cfg->ov_show ? "shown" : "not shown", cfg->auto_idle_min, cfg->auto_dwell_s,
+             cfg->auto_overview ? "included" : "not included",
+             cfg->auto_night_pause ? "paused" : "running");
+    ESP_LOGI(TAG, "firmware updates: %s from '%s'; name '%s'; screen control %s", cfg->ota_auto ? "automatic" : "manual",
+             cfg->ota_url, cfg->device_name, cfg->screen_ctl ? "on" : "off");
     int feeds = 0;
     for (int i = 0; i < APP_CONFIG_CAL_FEEDS; i++) {
-        feeds += out->cal_url[i][0] != '\0';
+        feeds += cfg->cal_url[i][0] != '\0';
     }
-    ESP_LOGI(TAG, "calendar: %s%s, %d calendar(s)", out->cal_show ? "shown" : "not shown",
-             out->cal_rotate ? ", in the rotation" : "", feeds);
-    ESP_LOGI(TAG, "satellite image of Europe: %s%s; close-ups x%u; %s", out->sat_show ? "shown" : "not shown",
-             out->sat_rotate ? ", in the rotation" : "", out->sat_zoom,
-             out->sat_visible ? "visible light by day" : "infrared always");
-    ESP_LOGI(TAG, "month calendar: %s%s%s%s%s", out->mon_show ? "shown" : "not shown",
-             out->mon_rotate ? ", in the rotation" : "", out->mon_moon ? ", moon phases" : "",
-             out->mon_astro ? ", astronomy" : "", out->mon_cal ? ", calendar events" : "");
-    ESP_LOGI(TAG, "clock: %s%s, indoors %s, temperature offset %+.1f, outdoors at %s",
-             out->clk_show ? "shown" : "not shown", out->clk_rotate ? ", in the rotation" : "",
-             out->clk_in ? "shown" : "not shown", out->temp_offset_dc / 10.0,
-             out->clk_out ? out->locations[out->clk_out - 1].name : "none");
-    ESP_LOGI(TAG, "Spotify: %s%s%s%s, client ID %s", out->sp_show ? "shown" : "not shown",
-             out->sp_rotate ? ", in the rotation" : "", out->sp_start ? "" : ", the rotation not started from it",
-             out->sp_dark ? ", dark" : "", out->sp_client_id[0] ? "set" : "not set");
-    ESP_LOGI(TAG, "Sonos: %s%s%s%s, room '%s', radio '%s'", out->so_show ? "shown" : "not shown",
-             out->so_rotate ? ", in the rotation" : "", out->so_start ? "" : ", the rotation not started from it",
-             out->so_dark ? ", dark" : "", out->so_room, out->so_radios);
-    ESP_LOGI(TAG, "ISS: %s%s, marking %s", out->iss_show ? "shown" : "not shown",
-             out->iss_rotate ? ", in the rotation" : "", out->iss_loc ? out->locations[out->iss_loc - 1].name : "none");
-    for (int i = 0; i < out->location_count; i++) {
-        ESP_LOGI(TAG, "  [%d] %s: show%s%s%s%s%s%s%s%s%s%s%s, radar range %u km, ship range %u km around '%s', "
-                 "ships from %u m (%u m within %u km), rain range %u km, departures '%s', "
-                 "traffic %u km, camera '%s', rotation 0x%03x",
-                 i, out->locations[i].name,
-                 (out->show[i] & APP_SHOW_WEATHER) ? " weather" : "",
-                 (out->show[i] & APP_SHOW_RADAR) ? " radar" : "",
-                 (out->show[i] & APP_SHOW_SHIPS) ? " ships" : "",
-                 (out->show[i] & APP_SHOW_RAIN) ? " rain" : "",
-                 (out->show[i] & APP_SHOW_DEPARTURES) ? " departures" : "",
-                 (out->show[i] & APP_SHOW_WEEK) ? " week" : "",
-                 (out->show[i] & APP_SHOW_AIR) ? " air" : "",
-                 (out->show[i] & APP_SHOW_TIDE) ? " tide" : "",
-                 (out->show[i] & APP_SHOW_SAT) ? " satellite" : "",
-                 (out->show[i] & APP_SHOW_ROAD) ? " traffic" : "",
-                 (out->show[i] & APP_SHOW_AURORA) ? " aurora" : "",
-                 out->radar_km[i], out->ship_km[i], app_config_ship_centre(out, i)->name, out->ship_min_len_m[i],
-                 out->ship_near_min_len_m[i], out->ship_near_km[i], out->rain_km[i],
-                 out->departures[i], out->road_km[i], out->road_cam[i], out->auto_show[i]);
+    ESP_LOGI(TAG, "calendar: %s%s, %d calendar(s)", cfg->cal_show ? "shown" : "not shown",
+             cfg->cal_rotate ? ", in the rotation" : "", feeds);
+    ESP_LOGI(TAG, "satellite image of Europe: %s%s; close-ups x%u; %s", cfg->sat_show ? "shown" : "not shown",
+             cfg->sat_rotate ? ", in the rotation" : "", cfg->sat_zoom,
+             cfg->sat_visible ? "visible light by day" : "infrared always");
+    ESP_LOGI(TAG, "month calendar: %s%s%s%s%s", cfg->mon_show ? "shown" : "not shown",
+             cfg->mon_rotate ? ", in the rotation" : "", cfg->mon_moon ? ", moon phases" : "",
+             cfg->mon_astro ? ", astronomy" : "", cfg->mon_cal ? ", calendar events" : "");
+    ESP_LOGI(TAG, "clock: %s%s, indoors %s, temperature offset %+.1f, outdoors at location %u",
+             cfg->clk_show ? "shown" : "not shown", cfg->clk_rotate ? ", in the rotation" : "",
+             cfg->clk_in ? "shown" : "not shown", cfg->temp_offset_dc / 10.0,
+             cfg->clk_out);
+    ESP_LOGI(TAG, "Spotify: %s%s%s%s, client ID %s", cfg->sp_show ? "shown" : "not shown",
+             cfg->sp_rotate ? ", in the rotation" : "", cfg->sp_start ? "" : ", the rotation not started from it",
+             cfg->sp_dark ? ", dark" : "", cfg->sp_client_id[0] ? "set" : "not set");
+    ESP_LOGI(TAG, "Sonos: %s%s%s%s, room %s, radio '%s'", cfg->so_show ? "shown" : "not shown",
+             cfg->so_rotate ? ", in the rotation" : "", cfg->so_start ? "" : ", the rotation not started from it",
+             cfg->so_dark ? ", dark" : "", cfg->so_room[0] ? "set" : "any", cfg->so_radios);
+    ESP_LOGI(TAG, "ISS: %s%s, marking location %u", cfg->iss_show ? "shown" : "not shown",
+             cfg->iss_rotate ? ", in the rotation" : "", cfg->iss_loc);
+    for (int i = 0; i < cfg->location_count; i++) {
+        ESP_LOGI(TAG, "  [%d] show%s%s%s%s%s%s%s%s%s%s%s, radar range %u km, ship range %u km around %s, "
+                 "ships from %u m (%u m within %u km), rain range %u km, departures %s, "
+                 "traffic %u km, camera %s, rotation 0x%03x",
+                 i,
+                 (cfg->show[i] & APP_SHOW_WEATHER) ? " weather" : "",
+                 (cfg->show[i] & APP_SHOW_RADAR) ? " radar" : "",
+                 (cfg->show[i] & APP_SHOW_SHIPS) ? " ships" : "",
+                 (cfg->show[i] & APP_SHOW_RAIN) ? " rain" : "",
+                 (cfg->show[i] & APP_SHOW_DEPARTURES) ? " departures" : "",
+                 (cfg->show[i] & APP_SHOW_WEEK) ? " week" : "",
+                 (cfg->show[i] & APP_SHOW_AIR) ? " air" : "",
+                 (cfg->show[i] & APP_SHOW_TIDE) ? " tide" : "",
+                 (cfg->show[i] & APP_SHOW_SAT) ? " satellite" : "",
+                 (cfg->show[i] & APP_SHOW_ROAD) ? " traffic" : "",
+                 (cfg->show[i] & APP_SHOW_AURORA) ? " aurora" : "",
+                 cfg->radar_km[i], cfg->ship_km[i], cfg->ship_at[i].lat[0] ? "a place of their own" : "it", cfg->ship_min_len_m[i],
+                 cfg->ship_near_min_len_m[i], cfg->ship_near_km[i], cfg->rain_km[i],
+                 cfg->departures[i][0] ? "set" : "none", cfg->road_km[i], cfg->road_cam[i][0] ? "chosen" : "nearest",
+                 cfg->auto_show[i]);
     }
-    return ESP_OK;
+    for (int i = 0; i < APP_ROT_PLANS; i++) {
+        const app_rot_plan_t *r = &cfg->rot_plan[i];
+        if (r->on) {
+            ESP_LOGI(TAG, "rotation %02u:%02u-%02u:%02u%s: kinds 0x%06lx", r->from / 60, r->from % 60, r->to / 60,
+                     r->to % 60, r->workdays ? " Mon-Fri" : "", (unsigned long)r->kinds);
+        }
+    }
+}
+
+uint32_t app_config_rot_kinds(const app_config_t *cfg, int wday, int min)
+{
+    for (int i = 0; i < APP_ROT_PLANS; i++) {
+        const app_rot_plan_t *r = &cfg->rot_plan[i];
+        if (!r->on || r->kinds == 0) {
+            continue;
+        }
+        const bool wraps = r->from > r->to;
+        if (wraps ? (min < r->from && min >= r->to) : (min < r->from || min >= r->to)) {
+            continue;
+        }
+        const int day = wraps && min < r->to ? (wday + 6) % 7 : wday; /* the day it began */
+        if (!r->workdays || (day >= 1 && day <= 5)) {
+            return r->kinds;
+        }
+    }
+    return 0;
 }
 
 esp_err_t app_config_save(const app_config_t *cfg)
@@ -551,6 +596,7 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(h, "autoov", cfg->auto_overview ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "ovshow", cfg->ov_show ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "autonight", cfg->auto_night_pause ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_blob(h, "rotplans", cfg->rot_plan, sizeof(cfg->rot_plan));
     if (err == ESP_OK) err = nvs_set_str(h, "aisid", cfg->ais_client_id);
     if (err == ESP_OK) err = nvs_set_str(h, "aissec", cfg->ais_client_secret);
     if (err == ESP_OK) err = nvs_set_str(h, "yremail", cfg->yr_email);
@@ -622,9 +668,7 @@ esp_err_t app_config_save(const app_config_t *cfg)
 
     nvs_close(h);
     if (err == ESP_OK) {
-        ESP_LOGI(TAG, "saved: ssid='%s', %u location(s), first='%s' (%s, %s)",
-                 cfg->wifi_ssid, cnt, cfg->locations[0].name,
-                 cfg->locations[0].lat, cfg->locations[0].lon);
+        ESP_LOGI(TAG, "saved: %u location(s)", cnt);
     } else {
         ESP_LOGE(TAG, "save failed: %s", esp_err_to_name(err));
     }
@@ -910,14 +954,29 @@ bool app_config_email_valid(const char *text)
     return true;
 }
 
-esp_err_t app_config_save_last_view(uint8_t view_index)
+/* The screen on show as saved: the kind and the location's coordinates, as
+ * text ("18 59.9139 10.7522"). */
+#define LAST_VIEW_MAX (4 + 2 * APP_CONFIG_COORD_MAX)
+
+static void last_view_text(char *out, size_t len, uint8_t kind, const app_location_t *loc)
+{
+    if (loc != NULL) {
+        snprintf(out, len, "%u %s %s", kind, loc->lat, loc->lon);
+    } else {
+        snprintf(out, len, "%u", kind);
+    }
+}
+
+esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         return err;
     }
-    err = nvs_set_u8(h, "view", view_index);
+    char t[LAST_VIEW_MAX];
+    last_view_text(t, sizeof(t), kind, loc);
+    err = nvs_set_str(h, "viewat", t);
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
@@ -925,15 +984,31 @@ esp_err_t app_config_save_last_view(uint8_t view_index)
     return err;
 }
 
-uint8_t app_config_load_last_view(void)
+int app_config_find_last_view(const app_config_t *cfg, const uint8_t *kinds, const int8_t *locs, int n)
 {
     nvs_handle_t h;
-    uint8_t view = 0;
+    uint8_t number = 0;
+    char was[LAST_VIEW_MAX] = "";
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, "view", &view); /* leaves `view` at 0 if never saved */
+        load_str(h, "viewat", was, sizeof(was));
+        nvs_get_u8(h, "view", &number); /* 1.47 and before */
         nvs_close(h);
     }
-    return view;
+    if (was[0] == '\0') {
+        return number < n ? number : 0;
+    }
+    int same_kind = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        same_kind = kinds[i] == atoi(was) ? i : same_kind;
+    }
+    for (int i = 0; i < n; i++) {
+        char t[LAST_VIEW_MAX];
+        last_view_text(t, sizeof(t), kinds[i], locs[i] >= 0 ? &cfg->locations[locs[i]] : NULL);
+        if (strcmp(t, was) == 0) {
+            return i;
+        }
+    }
+    return same_kind;
 }
 
 esp_err_t app_config_save_web_pass(const char *kept)

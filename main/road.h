@@ -14,5 +14,10 @@ void road_enter(int loc);
  * the wait in ms before the next poll. Weather task. */
 uint32_t road_poll(int loc, int for_view);
 
+/* Weather task: have `loc`'s messages ready before the rotation shows them,
+ * and with `picture` the camera's too (not while another location's is on
+ * show: there is one). */
+void road_prefetch(int loc, bool picture);
+
 /* Give back the picture's pixels while another screen shows. Weather task. */
 void road_release(void);

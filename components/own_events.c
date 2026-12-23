@@ -16,7 +16,7 @@
 static const char *TAG = "own_events";
 
 #define OWN_NVS_NS  "hendelser"
-#define OWN_NVS_KEY "v2" /* the layout of own_event_t: a new key if it changes */
+#define OWN_NVS_KEY "v2" /* before 1.48: own_event_t as it is */
 #define OWN_NVS_V1  "v1" /* before repeats: own_event_t without repeat and every */
 
 typedef struct {
@@ -346,21 +346,112 @@ static int keep_valid(own_event_t *e, int got)
     return n;
 }
 
+/* As saved since 1.48: in parts of PART_N events ("p0", "p1", ...), each
+ * its events' fields and then the text without its padding. NVS keeps the
+ * old value till the new one is in, in some 20 KB shared with the settings:
+ * a full list as one value had no room for both, and couldn't be saved. Of
+ * the parts only the changed ones are written, one at a time. */
+#define PART_N    16
+#define PARTS     ((OWN_MAX + PART_N - 1) / PART_N)
+#define PACK_HEAD 9
+#define PART_MAX  (PART_N * (PACK_HEAD + OWN_TEXT_MAX - 1))
+
+static size_t pack(const own_event_t *e, int n, uint8_t *out)
+{
+    size_t k = 0;
+    for (int i = 0; i < n; i++) {
+        const size_t len = strnlen(e[i].text, sizeof(e[i].text) - 1);
+        const uint8_t head[PACK_HEAD] = { (uint8_t)len, (uint8_t)e[i].year, (uint8_t)(e[i].year >> 8), e[i].month,
+                                          e[i].day, e[i].kind, e[i].show, e[i].repeat, e[i].every };
+        memcpy(out + k, head, sizeof(head));
+        memcpy(out + k + sizeof(head), e[i].text, len);
+        k += sizeof(head) + len;
+    }
+    return k;
+}
+
+/* How many there were; those before one cut short. */
+static int unpack(const uint8_t *in, size_t size, own_event_t *e, int max)
+{
+    int n = 0;
+    size_t k = 0;
+    while (n < max && k + PACK_HEAD <= size) {
+        const uint8_t *p = in + k;
+        const size_t len = p[0];
+        if (len >= sizeof(e[n].text) || k + PACK_HEAD + len > size) {
+            break;
+        }
+        memset(&e[n], 0, sizeof(e[n]));
+        e[n].year = (uint16_t)(p[1] | p[2] << 8);
+        e[n].month = p[3];
+        e[n].day = p[4];
+        e[n].kind = p[5];
+        e[n].show = p[6];
+        e[n].repeat = p[7];
+        e[n].every = p[8];
+        memcpy(e[n].text, p + PACK_HEAD, len);
+        k += PACK_HEAD + len;
+        n++;
+    }
+    return n;
+}
+
+static const char *part_key(int i, char key[4])
+{
+    snprintf(key, 4, "p%u", (unsigned)i % 100);
+    return key;
+}
+
+/* Part i into buf (PART_MAX): its size, 0 if there is none. */
+static size_t part_read(nvs_handle_t h, int i, uint8_t *buf)
+{
+    char key[4];
+    size_t len = PART_MAX;
+    return nvs_get_blob(h, part_key(i, key), buf, &len) == ESP_OK ? len : 0;
+}
+
+static bool same(const own_event_t *a, const own_event_t *b)
+{
+    return strcmp(a->text, b->text) == 0 && a->year == b->year && a->month == b->month && a->day == b->day &&
+           a->kind == b->kind && a->show == b->show && a->repeat == b->repeat && a->every == b->every;
+}
+
+/* The events of the parts. */
+static int load_parts(nvs_handle_t h, own_event_t *e)
+{
+    uint8_t *buf = malloc(PART_MAX);
+    int n = 0;
+    size_t len;
+    for (int i = 0; buf != NULL && i < PARTS && (len = part_read(h, i, buf)) > 0; i++) {
+        const int first = n;
+        const int max = OWN_MAX - n < PART_N ? OWN_MAX - n : PART_N;
+        n += unpack(buf, len, e + n, max);
+        /* The power lost between two parts, an event moved from one to the
+         * other is in both (see own_save). */
+        if (first > 0 && n > first && same(&e[first - 1], &e[first])) {
+            memmove(&e[first], &e[first + 1], (size_t)(n - first - 1) * sizeof(*e));
+            n--;
+        }
+    }
+    free(buf);
+    return keep_valid(e, n);
+}
+
 int own_load(own_event_t *e)
 {
     nvs_handle_t h;
     if (nvs_open(OWN_NVS_NS, NVS_READONLY, &h) != ESP_OK) {
         return 0; /* none saved yet */
     }
-    size_t len = OWN_MAX * sizeof(own_event_t);
+    /* The older forms first: they are erased once all the parts are in. */
     int n = 0;
+    size_t len = OWN_MAX * sizeof(own_event_t);
     if (nvs_get_blob(h, OWN_NVS_KEY, e, &len) == ESP_OK) {
         if (len % sizeof(own_event_t) == 0) {
             n = keep_valid(e, (int)(len / sizeof(own_event_t)));
         }
     } else {
-        /* Saved before repeats: each one read as once. Saved as v2 (and
-         * this erased) on the next change. */
+        /* Saved before repeats: each one read as once. */
         own_event_v1_t *old = malloc(OWN_MAX * sizeof(own_event_v1_t)); /* once, at start-up */
         len = OWN_MAX * sizeof(own_event_v1_t);
         if (old != NULL && nvs_get_blob(h, OWN_NVS_V1, old, &len) == ESP_OK && len % sizeof(own_event_v1_t) == 0) {
@@ -375,11 +466,72 @@ int own_load(own_event_t *e)
                 e[i].show = old[i].show;
             }
             n = keep_valid(e, got);
+        } else {
+            n = load_parts(h, e);
         }
         free(old);
     }
     nvs_close(h);
     return n;
+}
+
+/* The entries of 32 bytes a part takes in NVS: its own, a header and an
+ * index. */
+static int part_entries(size_t len)
+{
+    return len > 0 ? (int)((len + 31) / 32) + 2 : 0;
+}
+
+static esp_err_t erase_old(nvs_handle_t h)
+{
+    static const char *const OLD[] = { OWN_NVS_KEY, OWN_NVS_V1 };
+    esp_err_t err = ESP_OK;
+    for (int i = 0; err == ESP_OK && i < 2; i++) {
+        const esp_err_t e1 = nvs_erase_key(h, OLD[i]);
+        err = e1 == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : e1;
+    }
+    return err;
+}
+
+/* At least the entries erase_old gives back. */
+static int old_entries(nvs_handle_t h)
+{
+    size_t len = 0;
+    int k = nvs_get_blob(h, OWN_NVS_KEY, NULL, &len) == ESP_OK ? part_entries(len) : 0;
+    len = 0;
+    k += nvs_get_blob(h, OWN_NVS_V1, NULL, &len) == ESP_OK ? part_entries(len) : 0;
+    return k;
+}
+
+/* Whether the parts of e[0..n-1] would fit, with `freed` entries more than
+ * are free now, so that a list isn't left half saved: what they take beyond
+ * those there, and one written anew beside its old self. */
+static bool fits(nvs_handle_t h, const own_event_t *e, int n, uint8_t *buf, int freed)
+{
+    int more = 0, biggest = 0;
+    for (int i = 0; i < PARTS; i++) {
+        const int left = n - i * PART_N;
+        const int now = part_entries(left > 0 ? pack(e + i * PART_N, left < PART_N ? left : PART_N, buf) : 0);
+        more += now - part_entries(part_read(h, i, buf));
+        biggest = now > biggest ? now : biggest;
+    }
+    nvs_stats_t st;
+    return nvs_get_stats(NULL, &st) != ESP_OK || (int)st.available_entries + freed >= more + biggest + 4;
+}
+
+static esp_err_t save_part(nvs_handle_t h, const own_event_t *e, int n, int i, uint8_t *buf, uint8_t *was)
+{
+    char key[4];
+    const int left = n - i * PART_N;
+    if (left <= 0) {
+        const esp_err_t err = nvs_erase_key(h, part_key(i, key));
+        return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+    }
+    const size_t len = pack(e + i * PART_N, left < PART_N ? left : PART_N, buf);
+    if (part_read(h, i, was) == len && memcmp(buf, was, len) == 0) {
+        return ESP_OK;
+    }
+    return nvs_set_blob(h, part_key(i, key), buf, len);
 }
 
 esp_err_t own_save(const own_event_t *e, int n)
@@ -389,17 +541,41 @@ esp_err_t own_save(const own_event_t *e, int n)
     if (err != ESP_OK) {
         return err;
     }
-    err = n > 0 ? nvs_set_blob(h, OWN_NVS_KEY, e, (size_t)n * sizeof(own_event_t)) : nvs_erase_key(h, OWN_NVS_KEY);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        err = ESP_OK; /* nothing to erase */
+    uint8_t *buf = malloc(2 * PART_MAX);
+    if (buf == NULL) {
+        nvs_close(h);
+        return ESP_ERR_NO_MEM;
+    }
+    if (!fits(h, e, n, buf, 0)) {
+        /* Beside a list in the older form there may never be room: that one
+         * goes first if it makes enough, the only time a power cut could
+         * lose the list. */
+        err = fits(h, e, n, buf, old_entries(h)) ? erase_old(h) : ESP_ERR_NVS_NOT_ENOUGH_SPACE;
+    }
+    /* A list grown is written from its end and one shortened from its
+     * start, so that an event moved between two parts is for a moment in
+     * both rather than in none. */
+    int had = 0;
+    while (had < PARTS && part_read(h, had, buf) > 0) {
+        had++;
+    }
+    int last = 0;
+    if (had > 0) {
+        own_event_t *tail = malloc(PART_N * sizeof(*tail));
+        last = tail != NULL ? unpack(buf, part_read(h, had - 1, buf), tail, PART_N) : 0;
+        free(tail);
+    }
+    const bool shorter = n < (had - 1) * PART_N + last;
+    for (int k = 0; err == ESP_OK && k < PARTS; k++) {
+        err = save_part(h, e, n, shorter ? k : PARTS - 1 - k, buf, buf + PART_MAX);
     }
     if (err == ESP_OK) {
-        const esp_err_t e1 = nvs_erase_key(h, OWN_NVS_V1); /* read into v2 by own_load */
-        err = e1 == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : e1;
+        err = erase_old(h); /* read by own_load till now */
     }
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
+    free(buf);
     nvs_close(h);
     return err;
 }
