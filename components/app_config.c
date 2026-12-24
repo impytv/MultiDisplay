@@ -75,6 +75,68 @@ static uint32_t road_more_of(const app_config_t *c)
     return sum;
 }
 
+/* The cameras after the first as saved, under "roadmorex": the locations'
+ * by ';' ("11_1,22_2;;33_3"), as NVS is short of room and most have none.
+ * 1.49 kept them, three at most, as a blob of ROAD_MORE_149 bytes each. */
+#define ROAD_MORE_TEXT (APP_CONFIG_MAX_LOCATIONS * APP_CONFIG_ROAD_MORE_MAX)
+#define ROAD_MORE_149  (3 * APP_CONFIG_ROAD_CAM_MAX)
+
+/* After the locations and their first cameras: they must be the same. */
+static void load_road_more(nvs_handle_t h, app_config_t *out)
+{
+    memset(out->road_more, 0, sizeof(out->road_more));
+    uint32_t of = 0;
+    char *t = calloc(1, ROAD_MORE_TEXT);
+    if (t == NULL || nvs_get_u32(h, "roadmoreof", &of) != ESP_OK || of != road_more_of(out)) {
+        free(t);
+        return;
+    }
+    size_t len = APP_CONFIG_MAX_LOCATIONS * ROAD_MORE_149;
+    if (nvs_get_blob(h, "roadmore", t, &len) == ESP_OK) { /* there only till the next save */
+        for (size_t i = 0; i < len / ROAD_MORE_149; i++) {
+            snprintf(out->road_more[i], sizeof(out->road_more[i]), "%.*s", ROAD_MORE_149 - 1, t + i * ROAD_MORE_149);
+        }
+    } else {
+        t[0] = '\0';
+        load_str(h, "roadmorex", t, ROAD_MORE_TEXT);
+        const char *p = t;
+        for (int i = 0; i < APP_CONFIG_MAX_LOCATIONS; i++) {
+            const size_t n = strcspn(p, ";");
+            if (n < sizeof(out->road_more[i])) {
+                memcpy(out->road_more[i], p, n); /* zeroed above */
+            }
+            p += n + (p[n] == ';');
+        }
+    }
+    free(t);
+}
+
+static esp_err_t erase_if_there(nvs_handle_t h, const char *key)
+{
+    const esp_err_t err = nvs_erase_key(h, key);
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
+static esp_err_t save_road_more(nvs_handle_t h, const app_config_t *cfg)
+{
+    char *t = calloc(1, ROAD_MORE_TEXT);
+    if (t == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    size_t n = 0, end = 0; /* end: after the last location with any */
+    for (int i = 0; i < APP_CONFIG_MAX_LOCATIONS; i++) {
+        n += (size_t)snprintf(t + n, ROAD_MORE_TEXT - n, "%s%s", i > 0 ? ";" : "", cfg->road_more[i]);
+        end = cfg->road_more[i][0] != '\0' ? n : end;
+    }
+    t[end] = '\0';
+    esp_err_t err = end > 0 ? nvs_set_str(h, "roadmorex", t) : erase_if_there(h, "roadmorex");
+    free(t);
+    if (err == ESP_OK && end > 0) {
+        err = nvs_set_u32(h, "roadmoreof", road_more_of(cfg));
+    }
+    return err == ESP_OK ? erase_if_there(h, "roadmore") : err;
+}
+
 /* Whatever was stored, leave every location with at least one screen and a
  * radar range inside the allowed span. */
 static void sanitize_view_settings(app_config_t *c)
@@ -377,13 +439,7 @@ esp_err_t app_config_load(app_config_t *out)
     if (nvs_get_blob(h, "roadcams", out->road_cam, &len) != ESP_OK || len != sizeof(out->road_cam)) {
         memset(out->road_cam, 0, sizeof(out->road_cam));
     }
-    len = sizeof(out->road_more); /* as far as the last location with more than one */
-    memset(out->road_more, 0, sizeof(out->road_more));
-    uint32_t of = 0;
-    if (nvs_get_blob(h, "roadmore", out->road_more, &len) != ESP_OK || len % sizeof(out->road_more[0]) != 0 ||
-        nvs_get_u32(h, "roadmoreof", &of) != ESP_OK || of != road_more_of(out)) {
-        memset(out->road_more, 0, sizeof(out->road_more));
-    }
+    load_road_more(h, out);
     len = sizeof(out->road_routes); /* the nearest routes if never saved */
     if (nvs_get_blob(h, "roadrts", out->road_routes, &len) != ESP_OK || len != sizeof(out->road_routes)) {
         memset(out->road_routes, 0, sizeof(out->road_routes));
@@ -588,22 +644,6 @@ uint32_t app_config_rot_kinds(const app_config_t *cfg, int wday, int min)
         }
     }
     return 0;
-}
-
-/* The cameras after the first, as far as the last location with any: most
- * have none, and NVS is short of room. */
-static esp_err_t save_road_more(nvs_handle_t h, const app_config_t *cfg)
-{
-    size_t n = 0;
-    for (size_t i = 0; i < APP_CONFIG_MAX_LOCATIONS; i++) {
-        n = cfg->road_more[i][0] != '\0' ? i + 1 : n;
-    }
-    if (n > 0) {
-        const esp_err_t e = nvs_set_blob(h, "roadmore", cfg->road_more, n * sizeof(cfg->road_more[0]));
-        return e == ESP_OK ? nvs_set_u32(h, "roadmoreof", road_more_of(cfg)) : e;
-    }
-    const esp_err_t err = nvs_erase_key(h, "roadmore");
-    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
 }
 
 esp_err_t app_config_save(const app_config_t *cfg)

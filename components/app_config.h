@@ -88,7 +88,7 @@
 #define APP_CONFIG_ROAD_CAM_MAX    33
 /* A location's cameras at most, each a traffic screen of its own; those
  * after the first are kept apart, by commas. */
-#define APP_CONFIG_ROAD_CAMS       4
+#define APP_CONFIG_ROAD_CAMS       10
 #define APP_CONFIG_ROAD_MORE_MAX   ((APP_CONFIG_ROAD_CAMS - 1) * APP_CONFIG_ROAD_CAM_MAX)
 /* The traffic screen's travel-time routes chosen: up to 4 ids, by commas. */
 #define APP_CONFIG_ROAD_ROUTES_N   4

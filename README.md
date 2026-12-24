@@ -589,7 +589,7 @@ around it, from Statens vegvesen's DATEX II data:
   the picture was taken (marked in orange when over half an hour old). The
   nearest camera unless another is chosen under **Kamera**: the setup page
   lists the 40 nearest, with a small picture of the one chosen. **+ Legg til
-  et kamera** adds more, up to four for a location, each with a traffic
+  et kamera** adds more, up to ten for a location, each with a traffic
   screen of its own (with the road weather nearest that camera; the messages
   and travel times are the location's), after one another in the order
   chosen and all in the rotation or none. They are named **Trafikk 1**,

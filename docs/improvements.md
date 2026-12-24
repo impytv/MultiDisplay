@@ -1717,7 +1717,8 @@ otherwise), and the log's times for a resumed connection.
 
 ## Asked for by a user (December 2026)
 
-- [x] **260. Several traffic cameras for a location.** Up to four, each a
+- [x] **260. Several traffic cameras for a location.** Up to ten (four in 1.49,
+  whose `roadmore` is read and replaced by the text `roadmorex`), each a
   traffic screen of its own (`view_stop_t.cam`, a slot per camera in
   road.c). The first is kept as before (`roadcams`), so going back to 1.48
   keeps it; the others in `roadmore`, only as long as needed, and dropped if
@@ -1725,6 +1726,8 @@ otherwise), and the log's times for a resumed connection.
   asks `veg/sted` with its own camera. With two after one another in the
   rotation the second's text is fetched ahead, but its picture only when it
   comes up: there is one picture buffer.
+  At most eight screens' texts are held, the longest unused given up
+  (`hold` in road.c), and `/veg/` takes 60 requests a minute from a sender.
 - [x] **261. The setup page's limit on radio channels didn't work.** Its
   script took the departures' field, which also has a `data-max`, for a group
   of channels, and stopped there. Found with 260; it goes by `data-count` now.

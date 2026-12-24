@@ -59,8 +59,12 @@ static lv_obj_t *s_root, *s_canvas, *s_title, *s_updated, *s_img;
 #define SLOTS (APP_CONFIG_MAX_LOCATIONS * APP_CONFIG_ROAD_CAMS)
 static int s_slot = -1;
 
-/* Per screen, in PSRAM, for those there are. */
+/* What each screen says, in PSRAM: for the HELD_MAX last on show or fetched
+ * for (6 KB each; there may be many cameras), NULL for the others. */
+#define HELD_MAX 8
 static road_t *s_road[SLOTS];
+static road_t *s_spare[HELD_MAX]; /* not in use yet */
+static uint32_t s_used[SLOTS];    /* when last asked for: a count, 0 = never */
 static fetch_stamp_t s_at[SLOTS];
 static road_t *s_scratch;
 static bool s_failed; /* the last poll failed while older data is shown */
@@ -445,14 +449,17 @@ lv_obj_t *road_build(lv_obj_t *screen)
     s_root = screen_root_create(screen);
     s_scratch = heap_caps_malloc(sizeof(*s_scratch), MALLOC_CAP_SPIRAM);
     assert(s_scratch != NULL);
+    int screens = 0;
     for (int i = 0; i < g_cfg->location_count; i++) {
         if (g_cfg->show[i] & APP_SHOW_ROAD) {
-            for (int k = 0; k < app_config_road_cams(g_cfg, i); k++) {
-                s_road[slot_of(i, k)] = heap_caps_calloc(1, sizeof(road_t), MALLOC_CAP_SPIRAM);
-                if (s_road[slot_of(i, k)] == NULL) {
-                    ESP_LOGE(TAG, "No memory for location %d's traffic", i);
-                }
-            }
+            screens += app_config_road_cams(g_cfg, i);
+        }
+    }
+
+    for (int k = 0; k < screens && k < HELD_MAX; k++) {
+        s_spare[k] = heap_caps_calloc(1, sizeof(road_t), MALLOC_CAP_SPIRAM);
+        if (s_spare[k] == NULL) {
+            ESP_LOGE(TAG, "No memory for traffic screen %d", k + 1);
         }
     }
 
@@ -609,6 +616,37 @@ static bool fetch_picture(const char *base, int slot, const char *cam)
     return ok;
 }
 
+/* Room for what screen `slot` says: its own, a spare one, or that of the
+ * screen longest unused (not the one on show). False if there is none. */
+static bool hold(int slot)
+{
+    static uint32_t count;
+    if (esp_lv_adapter_lock(-1) != ESP_OK) {
+        return false;
+    }
+    s_used[slot] = ++count;
+    for (int k = 0; k < HELD_MAX && s_road[slot] == NULL; k++) {
+        s_road[slot] = s_spare[k];
+        s_spare[k] = NULL;
+    }
+    if (s_road[slot] == NULL) {
+        int old = -1;
+        for (int i = 0; i < SLOTS; i++) {
+            if (s_road[i] != NULL && i != s_slot && (old < 0 || s_used[i] < s_used[old])) {
+                old = i;
+            }
+        }
+        if (old >= 0) {
+            s_road[slot] = s_road[old];
+            s_road[old] = NULL;
+            s_at[old].valid = false;
+        }
+    }
+    const bool ok = s_road[slot] != NULL;
+    esp_lv_adapter_unlock();
+    return ok;
+}
+
 /* What screen `slot` says, if due; false if that failed. */
 static bool refresh_sted(const char *base, int slot)
 {
@@ -653,7 +691,7 @@ void road_prefetch(int loc, int cam_no, bool picture)
     const int slot = slot_of(loc, cam_no);
     char base[APP_CONFIG_OTA_URL_MAX + 8], cam[ROAD_ID_MAX];
     app_config_road_url(g_cfg->ota_url, base, sizeof(base));
-    if (base[0] != '\0' && s_road[slot] != NULL && refresh_sted(base, slot) && picture && picture_due(slot, cam)) {
+    if (base[0] != '\0' && hold(slot) && refresh_sted(base, slot) && picture && picture_due(slot, cam)) {
         fetch_picture(base, slot, cam);
     }
 }
@@ -661,7 +699,7 @@ void road_prefetch(int loc, int cam_no, bool picture)
 uint32_t road_poll(int loc, int cam_no, int for_view)
 {
     const int slot = slot_of(loc, cam_no);
-    if (s_road[slot] == NULL) {
+    if (!hold(slot)) {
         diag_fail(DIAG_ROAD, ESP_ERR_NO_MEM);
         if (lock_for_view(for_view)) {
             lv_label_set_text(g_status_label, "Ikke nok minne til trafikkskjermen.");

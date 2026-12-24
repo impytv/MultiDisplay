@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
+        "memtrace.c"
         "theme.c"
         "weather.c"
         "radar.c"
@@ -180,3 +181,8 @@ idf_component_get_property(coast_main_args esptool_py FLASH_ARGS)
 idf_component_get_property(coast_sub_args esptool_py FLASH_SUB_ARGS)
 esptool_py_flash_target(coast-flash "${coast_main_args}" "${coast_sub_args}" ALWAYS_PLAINTEXT)
 esptool_py_flash_to_partition(coast-flash "coast" "${CMAKE_CURRENT_SOURCE_DIR}/../components/coast.bin")
+
+# memtrace.c's: only in a build made for tracing.
+if(CONFIG_HEAP_USE_HOOKS)
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=heap_caps_free" "-Wl,--wrap=heap_caps_realloc_base")
+endif()

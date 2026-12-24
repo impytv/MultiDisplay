@@ -454,7 +454,7 @@ void test_config(void)
      * an address: the default and the nearest. */
     CHECK(app_config_from_json("{\"format\":\"multidisplay-innstillinger\",\"version\":1,\"locations\":"
                                "[{\"name\":\"X\",\"lat\":\"60\",\"lon\":\"10\",\"traffic_km\":500,"
-                               "\"traffic_camera\":\"x&y=1\",\"traffic_cameras_more\":\"1,2,3,4\",\"traffic_routes\":\"1,x&y\"}]}", &c, NULL, NULL,
+                               "\"traffic_camera\":\"x&y=1\",\"traffic_cameras_more\":\"1,2,3,4,5,6,7,8,9,10\",\"traffic_routes\":\"1,x&y\"}]}", &c, NULL, NULL,
                                err, sizeof(err)));
     CHECK_INT(c.road_km[0], APP_CONFIG_ROAD_KM_DEFAULT);
     CHECK_STR(c.road_cam[0], "");
@@ -562,18 +562,20 @@ void test_config(void)
     CHECK_STR(id, "33_3");
     app_config_road_cam_id(&a, 1, 4, id);
     CHECK_STR(id, "");
-    CHECK(app_config_road_more_valid("") && app_config_road_more_valid("1,2,3"));
-    CHECK(!app_config_road_more_valid("1,2,3,4") && !app_config_road_more_valid("1,,2") &&
+    CHECK(app_config_road_more_valid("") && app_config_road_more_valid("1,2,3,4,5,6,7,8,9"));
+    CHECK(!app_config_road_more_valid("1,2,3,4,5,6,7,8,9,10") && !app_config_road_more_valid("1,,2") &&
           !app_config_road_more_valid(",1") && !app_config_road_more_valid("1,x&y"));
-    /* Three ids as long as they may be just fit. */
-    char ids3[APP_CONFIG_ROAD_MORE_MAX + 1];
-    memset(ids3, 'a', sizeof(ids3));
-    ids3[32] = ids3[65] = ',';
-    ids3[98] = '\0';
-    CHECK(app_config_road_more_valid(ids3));
-    ids3[98] = 'a';
-    ids3[99] = '\0';
-    CHECK(!app_config_road_more_valid(ids3));
+    /* Nine ids as long as they may be just fit. */
+    char longest_ids[APP_CONFIG_ROAD_MORE_MAX + 1];
+    memset(longest_ids, 'a', sizeof(longest_ids));
+    for (int k = 32; k < APP_CONFIG_ROAD_MORE_MAX - 1; k += 33) {
+        longest_ids[k] = ',';
+    }
+    longest_ids[APP_CONFIG_ROAD_MORE_MAX - 1] = '\0';
+    CHECK(app_config_road_more_valid(longest_ids));
+    longest_ids[APP_CONFIG_ROAD_MORE_MAX - 1] = 'a';
+    longest_ids[APP_CONFIG_ROAD_MORE_MAX] = '\0';
+    CHECK(!app_config_road_more_valid(longest_ids));
 
     /* Saved only as far as they go, and gone again when removed. */
     size_t len = 0;
@@ -581,7 +583,29 @@ void test_config(void)
     CHECK(app_config_save(&a) == ESP_OK);
     app_config_load(&b);
     CHECK(memcmp(a.road_more, b.road_more, sizeof(a.road_more)) == 0);
-    CHECK(nvs_get_blob(vh, "roadmore", NULL, &len) == ESP_OK && len == 2 * sizeof(a.road_more[0]));
+    CHECK(nvs_get_str(vh, "roadmorex", NULL, &len) == ESP_OK && len == strlen(";11_1,22_2,33_3") + 1);
+    /* Every location's full. */
+    b = a;
+    longest_ids[APP_CONFIG_ROAD_MORE_MAX - 1] = '\0';
+    for (int k = 0; k < APP_CONFIG_MAX_LOCATIONS; k++) {
+        memcpy(b.road_more[k], longest_ids, sizeof(b.road_more[k]));
+    }
+    CHECK(app_config_save(&b) == ESP_OK);
+    memset(b.road_more, 0, sizeof(b.road_more));
+    app_config_load(&b);
+    CHECK_STR(b.road_more[0], longest_ids);
+    CHECK_STR(b.road_more[4], longest_ids);
+    /* As 1.49 saved them; the next save moves them. */
+    CHECK(app_config_save(&a) == ESP_OK);
+    char was[2][99] = { "", "44_4,55_5" };
+    CHECK(nvs_set_blob(vh, "roadmore", was, sizeof(was)) == ESP_OK);
+    app_config_load(&b);
+    CHECK_STR(b.road_more[0], "");
+    CHECK_STR(b.road_more[1], "44_4,55_5");
+    CHECK(app_config_save(&b) == ESP_OK);
+    CHECK(nvs_get_blob(vh, "roadmore", NULL, &len) == ESP_ERR_NVS_NOT_FOUND);
+    app_config_load(&b);
+    CHECK_STR(b.road_more[1], "44_4,55_5");
     /* The first camera changed by firmware that doesn't know of the others. */
     char other[sizeof(a.road_cam)] = "";
     snprintf(other + APP_CONFIG_ROAD_CAM_MAX, APP_CONFIG_ROAD_CAM_MAX, "99_9");
@@ -591,7 +615,7 @@ void test_config(void)
     CHECK_INT(app_config_road_cams(&b, 1), 1);
     a.road_more[1][0] = '\0';
     CHECK(app_config_save(&a) == ESP_OK);
-    CHECK(nvs_get_blob(vh, "roadmore", NULL, &len) == ESP_ERR_NVS_NOT_FOUND);
+    CHECK(nvs_get_str(vh, "roadmorex", NULL, &len) == ESP_ERR_NVS_NOT_FOUND);
     app_config_load(&b);
     CHECK_INT(app_config_road_cams(&b, 1), 1);
 }

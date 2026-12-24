@@ -86,10 +86,10 @@ let rr=!k&&N(f,'roadrts');if(rr){rr.value='';rr.dispatchEvent(new Event('change'
 Q(f.querySelector('.plq'),f.querySelector('.plq+.hits'),(n,a,o)=>set('',n,a,o));
 Q(f.querySelector('.spq'),f.querySelector('.spq+.hits'),(n,a,o)=>set('ship',n,a,o))});
 /* Pictures loaded one after another (data-src into src), one that fails
-once more after a while: the update site takes few requests at a time. */
+again after 5, 10, 20 and 40 s: the update site takes only so many. */
 let pq=[],pbusy=false;
 function pnext(){let g=pq.shift();pbusy=!!g;if(!g)return;let s=g.dataset.src;if(!s||g.getAttribute('src')==s)return pnext();
-g.onload=pnext;g.onerror=()=>{if(!g.dataset.again){g.dataset.again=1;setTimeout(()=>{g.removeAttribute('src');pq.push(g);if(!pbusy)pnext()},5000)}pnext()};g.src=s}
+g.onload=pnext;g.onerror=()=>{let n=+g.dataset.again||0;if(n<4){g.dataset.again=n+1;setTimeout(()=>{if(g.dataset.src!=s)return;g.removeAttribute('src');pq.push(g);if(!pbusy)pnext()},5000<<n)}pnext()};g.src=s}
 /* The traffic screens' cameras: up to data-cams of the nearest to the
 location, listed by the update site's veg/ service (data-veg), each with a
 small picture; kept in the hidden roadcam field by commas, the first ""

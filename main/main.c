@@ -1954,6 +1954,10 @@ void app_main(void)
         esp_lv_adapter_unlock();
     }
     wd_start();
+#ifdef CONFIG_HEAP_USE_HOOKS
+    extern void memtrace_start(void); /* memtrace.c: not in a release */
+    memtrace_start();
+#endif
 
     /* This task must keep its stack in internal RAM. With the app running
      * from PSRAM, plain flash reads and writes (NVS) leave the cache on, but

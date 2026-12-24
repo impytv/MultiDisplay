@@ -794,3 +794,15 @@ goes on with the next piece, so a piece that found no memory left a hole in
 a body then taken as whole.
 *Lesson:* keep the failure in the request's context and check it after
 `esp_http_client_perform` (`bad` in http_util.c).
+
+### Who holds internal RAM at its lowest
+
+The low point of internal RAM fell to 18 KB in 1.48.0, by dips too short to
+see from `/status`: 50 samples on each of the 26 screens never showed under
+61 KB free. `main/memtrace.c` keeps every internal allocation with its task
+and callers, and logs who holds what at each new low. Build it apart from
+the release, and keep it off one:
+`idf.py -B <dir> -D SDKCONFIG=<copy of sdkconfig with CONFIG_HEAP_USE_HOOKS=y> build`
+(the copy holds the WiFi password), install it, read `memtrace` in `/log`
+and look the addresses up with `xtensa-esp32s3-elf-addr2line -pfiaC -e
+<dir>/multi_display.elf`.
