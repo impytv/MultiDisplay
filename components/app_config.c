@@ -55,6 +55,26 @@ static esp_err_t save_bits(nvs_handle_t h, const char *key, const char *key_hi, 
     return err == ESP_OK ? nvs_set_blob(h, key_hi, hi, sizeof(hi)) : err;
 }
 
+/* What the cameras after the first belong to: the places and their first
+ * cameras, summed (FNV-1a). Firmware before 1.49 changes those and leaves
+ * the others be, which must not end up at another place. */
+static uint32_t road_more_of(const app_config_t *c)
+{
+    uint32_t sum = 2166136261u;
+    for (int i = 0; i < APP_CONFIG_MAX_LOCATIONS; i++) {
+        const char *const parts[] = { c->locations[i].lat, c->locations[i].lon, c->road_cam[i] };
+        for (int k = 0; k < 3; k++) {
+            for (const char *p = parts[k];; p++) {
+                sum = (sum ^ (uint8_t)*p) * 16777619u;
+                if (*p == '\0') {
+                    break;
+                }
+            }
+        }
+    }
+    return sum;
+}
+
 /* Whatever was stored, leave every location with at least one screen and a
  * radar range inside the allowed span. */
 static void sanitize_view_settings(app_config_t *c)
@@ -79,6 +99,10 @@ static void sanitize_view_settings(app_config_t *c)
         c->road_cam[i][APP_CONFIG_ROAD_CAM_MAX - 1] = '\0';
         if (!app_config_road_cam_valid(c->road_cam[i])) {
             c->road_cam[i][0] = '\0'; /* the nearest */
+        }
+        c->road_more[i][APP_CONFIG_ROAD_MORE_MAX - 1] = '\0';
+        if (!app_config_road_more_valid(c->road_more[i])) {
+            c->road_more[i][0] = '\0';
         }
         c->road_routes[i][APP_CONFIG_ROAD_ROUTES_MAX - 1] = '\0';
         if (!app_config_road_routes_valid(c->road_routes[i])) {
@@ -353,6 +377,13 @@ esp_err_t app_config_load(app_config_t *out)
     if (nvs_get_blob(h, "roadcams", out->road_cam, &len) != ESP_OK || len != sizeof(out->road_cam)) {
         memset(out->road_cam, 0, sizeof(out->road_cam));
     }
+    len = sizeof(out->road_more); /* as far as the last location with more than one */
+    memset(out->road_more, 0, sizeof(out->road_more));
+    uint32_t of = 0;
+    if (nvs_get_blob(h, "roadmore", out->road_more, &len) != ESP_OK || len % sizeof(out->road_more[0]) != 0 ||
+        nvs_get_u32(h, "roadmoreof", &of) != ESP_OK || of != road_more_of(out)) {
+        memset(out->road_more, 0, sizeof(out->road_more));
+    }
     len = sizeof(out->road_routes); /* the nearest routes if never saved */
     if (nvs_get_blob(h, "roadrts", out->road_routes, &len) != ESP_OK || len != sizeof(out->road_routes)) {
         memset(out->road_routes, 0, sizeof(out->road_routes));
@@ -559,6 +590,22 @@ uint32_t app_config_rot_kinds(const app_config_t *cfg, int wday, int min)
     return 0;
 }
 
+/* The cameras after the first, as far as the last location with any: most
+ * have none, and NVS is short of room. */
+static esp_err_t save_road_more(nvs_handle_t h, const app_config_t *cfg)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < APP_CONFIG_MAX_LOCATIONS; i++) {
+        n = cfg->road_more[i][0] != '\0' ? i + 1 : n;
+    }
+    if (n > 0) {
+        const esp_err_t e = nvs_set_blob(h, "roadmore", cfg->road_more, n * sizeof(cfg->road_more[0]));
+        return e == ESP_OK ? nvs_set_u32(h, "roadmoreof", road_more_of(cfg)) : e;
+    }
+    const esp_err_t err = nvs_erase_key(h, "roadmore");
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
 esp_err_t app_config_save(const app_config_t *cfg)
 {
     nvs_handle_t h;
@@ -589,6 +636,7 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_blob(h, "deps", cfg->departures, sizeof(cfg->departures));
     if (err == ESP_OK) err = nvs_set_blob(h, "roadkms", cfg->road_km, sizeof(cfg->road_km));
     if (err == ESP_OK) err = nvs_set_blob(h, "roadcams", cfg->road_cam, sizeof(cfg->road_cam));
+    if (err == ESP_OK) err = save_road_more(h, cfg);
     if (err == ESP_OK) err = nvs_set_blob(h, "roadrts", cfg->road_routes, sizeof(cfg->road_routes));
     if (err == ESP_OK) err = save_bits(h, "autoshow", "autoshowhi", cfg->auto_show);
     if (err == ESP_OK) err = nvs_set_u16(h, "autoidle", cfg->auto_idle_min);
@@ -792,12 +840,13 @@ bool app_config_road_cam_valid(const char *id)
     return true;
 }
 
-bool app_config_road_routes_valid(const char *ids)
+/* Whether `ids`, shorter than `size`, is "" or 1 to `most` ids by commas. */
+static bool ids_valid(const char *ids, size_t size, int most)
 {
     if (ids[0] == '\0') {
         return true;
     }
-    if (strlen(ids) >= APP_CONFIG_ROAD_ROUTES_MAX) {
+    if (strlen(ids) >= size) {
         return false;
     }
     int n = 0;
@@ -805,7 +854,7 @@ bool app_config_road_routes_valid(const char *ids)
         const char *comma = strchr(p, ',');
         const size_t len = comma ? (size_t)(comma - p) : strlen(p);
         char id[APP_CONFIG_ROAD_CAM_MAX];
-        if (len == 0 || len >= sizeof(id) || ++n > APP_CONFIG_ROAD_ROUTES_N) {
+        if (len == 0 || len >= sizeof(id) || ++n > most) {
             return false;
         }
         memcpy(id, p, len);
@@ -818,6 +867,36 @@ bool app_config_road_routes_valid(const char *ids)
         }
         p = comma + 1;
     }
+}
+
+bool app_config_road_routes_valid(const char *ids)
+{
+    return ids_valid(ids, APP_CONFIG_ROAD_ROUTES_MAX, APP_CONFIG_ROAD_ROUTES_N);
+}
+
+bool app_config_road_more_valid(const char *ids)
+{
+    return ids_valid(ids, APP_CONFIG_ROAD_MORE_MAX, APP_CONFIG_ROAD_CAMS - 1);
+}
+
+int app_config_road_cams(const app_config_t *cfg, int loc)
+{
+    const char *p = cfg->road_more[loc];
+    int n = p[0] != '\0' ? 2 : 1;
+    for (; *p; p++) {
+        n += *p == ',';
+    }
+    return n;
+}
+
+void app_config_road_cam_id(const app_config_t *cfg, int loc, int n, char id[APP_CONFIG_ROAD_CAM_MAX])
+{
+    const char *p = n == 0 ? cfg->road_cam[loc] : cfg->road_more[loc];
+    for (int k = 1; k < n && p != NULL; k++) {
+        p = strchr(p, ',');
+        p = p != NULL ? p + 1 : NULL;
+    }
+    snprintf(id, APP_CONFIG_ROAD_CAM_MAX, "%.*s", p != NULL ? (int)strcspn(p, ",") : 0, p != NULL ? p : "");
 }
 
 void app_config_road_url(const char *ota_url, char *out, size_t out_len)
@@ -955,19 +1034,22 @@ bool app_config_email_valid(const char *text)
 }
 
 /* The screen on show as saved: the kind and the location's coordinates, as
- * text ("18 59.9139 10.7522"). */
-#define LAST_VIEW_MAX (4 + 2 * APP_CONFIG_COORD_MAX)
+ * text ("18 59.9139 10.7522"), and a traffic screen's camera after its
+ * first ("18 59.9139 10.7522 1"). */
+#define LAST_VIEW_MAX (8 + 2 * APP_CONFIG_COORD_MAX)
 
-static void last_view_text(char *out, size_t len, uint8_t kind, const app_location_t *loc)
+static void last_view_text(char *out, size_t len, uint8_t kind, const app_location_t *loc, uint8_t cam)
 {
-    if (loc != NULL) {
+    if (loc != NULL && cam > 0) {
+        snprintf(out, len, "%u %s %s %u", kind, loc->lat, loc->lon, cam);
+    } else if (loc != NULL) {
         snprintf(out, len, "%u %s %s", kind, loc->lat, loc->lon);
     } else {
         snprintf(out, len, "%u", kind);
     }
 }
 
-esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc)
+esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc, uint8_t cam)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
@@ -975,7 +1057,7 @@ esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc)
         return err;
     }
     char t[LAST_VIEW_MAX];
-    last_view_text(t, sizeof(t), kind, loc);
+    last_view_text(t, sizeof(t), kind, loc, cam);
     err = nvs_set_str(h, "viewat", t);
     if (err == ESP_OK) {
         err = nvs_commit(h);
@@ -984,7 +1066,8 @@ esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc)
     return err;
 }
 
-int app_config_find_last_view(const app_config_t *cfg, const uint8_t *kinds, const int8_t *locs, int n)
+int app_config_find_last_view(const app_config_t *cfg, const uint8_t *kinds, const int8_t *locs,
+                              const uint8_t *cams, int n)
 {
     nvs_handle_t h;
     uint8_t number = 0;
@@ -1003,7 +1086,8 @@ int app_config_find_last_view(const app_config_t *cfg, const uint8_t *kinds, con
     }
     for (int i = 0; i < n; i++) {
         char t[LAST_VIEW_MAX];
-        last_view_text(t, sizeof(t), kinds[i], locs[i] >= 0 ? &cfg->locations[locs[i]] : NULL);
+        last_view_text(t, sizeof(t), kinds[i], locs[i] >= 0 ? &cfg->locations[locs[i]] : NULL,
+                       cams[i]);
         if (strcmp(t, was) == 0) {
             return i;
         }

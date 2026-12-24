@@ -1714,3 +1714,21 @@ otherwise), and the log's times for a resumed connection.
   as whole; the sharing service's `.bak` stopped for good after a save cut
   short; room and place names were still logged by the radar, clock, alarm
   and Sonos code. All fixed.
+
+## Asked for by a user (December 2026)
+
+- [x] **260. Several traffic cameras for a location.** Up to four, each a
+  traffic screen of its own (`view_stop_t.cam`, a slot per camera in
+  road.c). The first is kept as before (`roadcams`), so going back to 1.48
+  keeps it; the others in `roadmore`, only as long as needed, and dropped if
+  the places or first cameras were changed by firmware before 1.49. Each screen
+  asks `veg/sted` with its own camera. With two after one another in the
+  rotation the second's text is fetched ahead, but its picture only when it
+  comes up: there is one picture buffer.
+- [x] **261. The setup page's limit on radio channels didn't work.** Its
+  script took the departures' field, which also has a `data-max`, for a group
+  of channels, and stopped there. Found with 260; it goes by `data-count` now.
+- [ ] **262. The WiFi network's name is still in the log,** and so in error
+  reports: the WiFi driver writes it ("connected with ..."), missed in 243.
+- [ ] **263. Several cameras tried on a display.** 1.49.0 was tried there with
+  one; two were tried only in the host tests and the setup page in a browser.

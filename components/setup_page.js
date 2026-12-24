@@ -81,24 +81,49 @@ if(!h.children.length)h.innerHTML='<small>Ingen treff</small>'})
 .catch(e=>{if(e.name!='AbortError')h.innerHTML='<small>Søket trenger internett.</small>'})},300)};
 q.onkeydown=e=>{if(e.key=='Enter')e.preventDefault()}}
 L.forEach(f=>{const set=(k,n,a,o)=>{N(f,k+'name').value=n;N(f,k+'lat').value=a;N(f,k+'lon').value=o;
-let rc=!k&&N(f,'roadcam');if(rc&&rc.value){rc.value='';rc.dispatchEvent(new Event('change'))}
+let rc=!k&&N(f,'roadcam');if(rc){rc.value='';rc.dispatchEvent(new Event('change'))}
 let rr=!k&&N(f,'roadrts');if(rr){rr.value='';rr.dispatchEvent(new Event('change'))}T(f)};
 Q(f.querySelector('.plq'),f.querySelector('.plq+.hits'),(n,a,o)=>set('',n,a,o));
 Q(f.querySelector('.spq'),f.querySelector('.spq+.hits'),(n,a,o)=>set('ship',n,a,o))});
-/* The traffic screen's camera: the nearest to the location, listed by the
-update site's veg/ service (data-veg), with a small picture of the one
-chosen; kept in the hidden roadcam field. */
-L.forEach(f=>{let c=f.querySelector('.rcs'),h=N(f,'roadcam'),img=f.querySelector('.rci'),tk=N(f,'rd'),at='';if(!c)return;
-const pic=()=>{let id=h.value||(c.options[1]&&c.options[1].value);img.hidden=!id||!c.dataset.veg;if(!img.hidden)img.src=c.dataset.veg+'bilde?id='+encodeURIComponent(id)+'&w=224&h=168'};
-const fill=l=>{let o='<option value="">Nærmeste kamera'+(l.length?' ('+E(l[0].navn)+')':'')+'</option>';
-l.forEach(k=>o+='<option value="'+E(k.id)+'">'+E(k.navn+(k.retning?' '+k.retning.charAt(0).toLowerCase()+k.retning.slice(1):'')+(k.veg?' – '+k.veg:'')+' – '+String(k.km).replace('.',',')+' km')+'</option>');
-if(h.value&&!l.some(k=>k.id==h.value))o+='<option value="'+E(h.value)+'">Valgt kamera ('+E(h.value)+')</option>';c.innerHTML=o;c.value=h.value;pic()};
+/* Pictures loaded one after another (data-src into src), one that fails
+once more after a while: the update site takes few requests at a time. */
+let pq=[],pbusy=false;
+function pnext(){let g=pq.shift();pbusy=!!g;if(!g)return;let s=g.dataset.src;if(!s||g.getAttribute('src')==s)return pnext();
+g.onload=pnext;g.onerror=()=>{if(!g.dataset.again){g.dataset.again=1;setTimeout(()=>{g.removeAttribute('src');pq.push(g);if(!pbusy)pnext()},5000)}pnext()};g.src=s}
+/* The traffic screens' cameras: up to data-cams of the nearest to the
+location, listed by the update site's veg/ service (data-veg), each with a
+small picture; kept in the hidden roadcam field by commas, the first ""
+for the nearest. */
+L.forEach(f=>{let c=f.querySelector('.rcs'),h=N(f,'roadcam'),tk=N(f,'rd'),at='',l=[],note='',nr=0;if(!c)return;
+const ids=()=>h.value.split(','),put=w=>{h.value=w.join(',');draw();S()},
+name=k=>k.navn+(k.retning?' '+k.retning.charAt(0).toLowerCase()+k.retning.slice(1):'')+(k.veg?' – '+k.veg:'')+' – '+String(k.km).replace('.',',')+' km',
+/* The camera shown for one chosen: the nearest for "". */
+real=id=>id||(l[0]?l[0].id:''),
+free=()=>{let u=ids().map(real);return l.find(k=>!u.includes(k.id))},rows=[],add=document.createElement('button');
+add.type='button';add.className='lt2';add.textContent='+ Legg til et kamera';c.appendChild(add);
+add.onclick=()=>{let k=free();if(k){put(ids().concat(k.id));rows[rows.length-1].x.focus()}};
+const row=n=>{let d=document.createElement('div');
+d.innerHTML='<select aria-label="Kamera '+(n+1)+'"></select><img class=rci alt="" hidden>'+(n?'<button type=button class=lt2>Fjern kameraet</button>':'');
+let x=d.querySelector('select');x.onchange=()=>{let w=ids();w[n]=x.value;put(w)};x.addEventListener('focus',()=>load());
+if(n)d.querySelector('button').onclick=()=>{let w=ids();w.splice(n,1);put(w)};
+c.insertBefore(d,add);return{d,x,g:d.querySelector('img'),o:''}};
+/* The fields kept and only their choices renewed: one may be open. */
+const draw=()=>{let v=ids(),u=v.map(real);while(rows.length>v.length)rows.pop().d.remove();while(rows.length<v.length)rows.push(row(rows.length));
+rows.forEach((r,n)=>{let o=n?'':'<option value="">Nærmeste kamera'+(note?' ('+note+')':l.length?' ('+E(l[0].navn)+')':'')+'</option>';
+l.forEach(k=>o+='<option value="'+E(k.id)+'">'+E(name(k))+'</option>');
+if(v[n]&&!l.some(k=>k.id==v[n]))o+='<option value="'+E(v[n])+'">Valgt kamera ('+E(v[n])+')</option>';
+if(o!=r.o){r.o=o;r.x.innerHTML=o}r.x.value=v[n];
+/* One camera isn't offered twice. */
+[...r.x.options].forEach(q=>q.disabled=q.value!=v[n]&&u.some((e,m)=>m!=n&&e&&e==real(q.value)));
+let s=u[n]&&c.dataset.veg?c.dataset.veg+'bilde?id='+encodeURIComponent(u[n])+'&w=224&h=168':'';r.g.hidden=!s;
+if(tk.checked&&f.parentNode.open&&s&&r.g.dataset.src!=s){r.g.dataset.src=s;delete r.g.dataset.again;pq.push(r.g);if(!pbusy)pnext()}});
+add.hidden=v.length>=+c.dataset.cams||!free()};
 const load=()=>{let a=N(f,'lat').value.trim().replace(',','.'),o=N(f,'lon').value.trim().replace(',','.');
-if(!tk.checked||!c.dataset.veg||!a||!o||a+o==at)return;at=a+o;
+if(!tk.checked||!c.dataset.veg||!a||!o||a+o==at)return;at=a+o;if(l.length){l=[];draw()}let me=++nr;
 fetch(c.dataset.veg+'kameraer?lat='+encodeURIComponent(a)+'&lon='+encodeURIComponent(o)).then(r=>r.ok?r.json():Promise.reject())
-.then(j=>fill(j.kameraer||[])).catch(e=>{at='';fill([]);c.options[0].text='Nærmeste kamera (listen kunne ikke hentes)'})};
-c.onchange=()=>{h.value=c.value;pic();S()};h.addEventListener('change',()=>{at='';load();c.value=h.value;pic()});
-['lat','lon','rd'].forEach(k=>N(f,k).addEventListener('change',load));c.addEventListener('focus',load);if(!c.dataset.veg)c.options[0].text='Nærmeste kamera (trenger oppdateringsadressen)';load()});
+.then(j=>{if(me!=nr)return;l=j.kameraer||[];note='';draw()}).catch(e=>{if(me!=nr)return;at='';l=[];note='listen kunne ikke hentes';draw()})};
+h.addEventListener('change',()=>{at='';l=[];draw();load()});f.parentNode.addEventListener('toggle',draw);
+['lat','lon','rd'].forEach(k=>N(f,k).addEventListener('change',()=>{draw();load()}));if(!c.dataset.veg)note='trenger oppdateringsadressen';draw();load()});
 /* The traffic screen's travel-time routes: up to 4 of those near the
 location (the veg/ service's list, a route's two ways together), ticked
 in order; kept in the hidden roadrts field by commas, "" = the nearest. */
@@ -164,6 +189,6 @@ if(bad.length){e.preventDefault();let d=bad[0].closest('details');while(d){d.ope
 bad[0].scrollIntoView({block:'center'});bad[0].focus();return}dirty=false});
 /* At most data-max of a group's boxes ticked (the radio channels): the
    others are greyed out meanwhile; the count shown in data-count. */
-document.querySelectorAll('[data-max]').forEach(g=>{let b=[...g.querySelectorAll('input[type=checkbox]')],m=+g.dataset.max,
+document.querySelectorAll('[data-count]').forEach(g=>{let b=[...g.querySelectorAll('input[type=checkbox]')],m=+g.dataset.max,
 L=()=>{let n=b.filter(x=>x.checked).length;b.forEach(x=>x.disabled=!x.checked&&n>=m);document.getElementById(g.dataset.count).textContent=n};
 b.forEach(x=>x.addEventListener('change',L));L()});

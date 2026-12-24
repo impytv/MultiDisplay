@@ -3,8 +3,8 @@
  * the update site's veg/ service (components/road_client.c,
  * server/veg/veg.py), which holds the login to it.
  *
- *  - Left: the camera's picture (the one chosen on the setup page, or the
- *    nearest), with its name, the road and when it was taken under it,
+ *  - Left: a camera's picture (one chosen on the setup page, or the
+ *    nearest; with more than one chosen, a screen for each), with its name, the road and when it was taken under it,
  *    and the road weather measured nearest the camera.
  *  - Right: the traffic messages in force now within the location's
  *    radius, nearest first: what (closures in red), where and how far.
@@ -55,22 +55,29 @@ static const char *TAG = "road";
 #define RD_YELLOW    0xD4AC0D
 
 static lv_obj_t *s_root, *s_canvas, *s_title, *s_updated, *s_img;
-static int s_loc = -1;
+/* Each camera of a location is a screen: its "slot" (slot_of). */
+#define SLOTS (APP_CONFIG_MAX_LOCATIONS * APP_CONFIG_ROAD_CAMS)
+static int s_slot = -1;
 
-/* Per location, in PSRAM, for locations with a traffic screen. */
-static road_t *s_road[APP_CONFIG_MAX_LOCATIONS];
-static fetch_stamp_t s_at[APP_CONFIG_MAX_LOCATIONS];
+/* Per screen, in PSRAM, for those there are. */
+static road_t *s_road[SLOTS];
+static fetch_stamp_t s_at[SLOTS];
 static road_t *s_scratch;
 static bool s_failed; /* the last poll failed while older data is shown */
 
 /* The picture on show: RGB565, RD_IMG_W x RD_IMG_H, of camera s_px_cam for
- * location s_px_loc; NULL while there is none. */
+ * screen s_px_slot; NULL while there is none. */
 static uint16_t *s_px;
 static lv_image_dsc_t s_dsc;
 static char s_px_cam[ROAD_ID_MAX];
-static int s_px_loc = -1;
+static int s_px_slot = -1;
 static fetch_stamp_t s_px_at;
 static bool s_px_failed;
+
+static int slot_of(int loc, int cam)
+{
+    return loc * APP_CONFIG_ROAD_CAMS + cam;
+}
 
 static lv_color_t text_colour(void)
 {
@@ -89,7 +96,7 @@ static lv_color_t box_colour(void)
 
 static const road_t *shown(void)
 {
-    return (s_loc >= 0 && s_road[s_loc] != NULL && stamp_fresh(&s_at[s_loc], RD_KEEP_MS)) ? s_road[s_loc] : NULL;
+    return (s_slot >= 0 && s_road[s_slot] != NULL && stamp_fresh(&s_at[s_slot], RD_KEEP_MS)) ? s_road[s_slot] : NULL;
 }
 
 /* "1,8" - one decimal with a comma, or "" for NAN. */
@@ -333,7 +340,7 @@ static void draw_messages(lv_layer_t *layer, const road_t *r, int lh)
 {
     const lv_color_t c_txt = text_colour(), c_dim = dim_colour();
     const int x = RD_COL_X + 10, w = RD_COL_W - 10;
-    const int km = g_cfg->road_km[s_loc];
+    const int km = g_cfg->road_km[s_slot / APP_CONFIG_ROAD_CAMS];
     char line[ROAD_PLACE_MAX + 24];
     int y = draw_travel(layer, r, lh);
     if (r->total == 0) {
@@ -391,7 +398,7 @@ static void road_draw_cb(lv_event_t *e)
     lv_layer_t *layer = lv_event_get_layer(e);
     const int lh = lv_font_get_line_height(g_font_body);
     /* Where the picture goes, until it is in. */
-    if (s_px == NULL || s_px_loc != s_loc) {
+    if (s_px == NULL || s_px_slot != s_slot) {
         draw_rect(layer, RD_X, RD_TOP, RD_X + RD_IMG_W - 1, RD_TOP + RD_IMG_H - 1, 6, box_colour());
         const char *note = !r->has_cam ? "Ingen vegkamera funnet"
                            : s_px_failed ? "Fikk ikke bildet fra kameraet" : "Henter bilde...";
@@ -401,11 +408,11 @@ static void road_draw_cb(lv_event_t *e)
     draw_messages(layer, r, lh);
 }
 
-/* The picture object shows s_px if it is this location's (adapter lock
+/* The picture object shows s_px if it is this screen's (adapter lock
  * held). */
 static void picture_show(void)
 {
-    if (s_px != NULL && s_px_loc == s_loc) {
+    if (s_px != NULL && s_px_slot == s_slot) {
         lv_image_set_src(s_img, &s_dsc);
         lv_obj_clear_flag(s_img, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -414,11 +421,11 @@ static void picture_show(void)
     }
 }
 
-/* Labels for what is held for s_loc (adapter lock held). */
+/* Labels for what is held for s_slot (adapter lock held). */
 static void road_show(void)
 {
     const road_t *r = shown();
-    updated_label_set(s_updated, r != NULL ? s_at[s_loc].when : 0, s_failed, NULL);
+    updated_label_set(s_updated, r != NULL ? s_at[s_slot].when : 0, s_failed, NULL);
     char base[APP_CONFIG_OTA_URL_MAX + 8];
     app_config_road_url(g_cfg->ota_url, base, sizeof(base));
     if (base[0] == '\0') {
@@ -440,9 +447,11 @@ lv_obj_t *road_build(lv_obj_t *screen)
     assert(s_scratch != NULL);
     for (int i = 0; i < g_cfg->location_count; i++) {
         if (g_cfg->show[i] & APP_SHOW_ROAD) {
-            s_road[i] = heap_caps_calloc(1, sizeof(road_t), MALLOC_CAP_SPIRAM);
-            if (s_road[i] == NULL) {
-                ESP_LOGE(TAG, "No memory for location %d's traffic", i);
+            for (int k = 0; k < app_config_road_cams(g_cfg, i); k++) {
+                s_road[slot_of(i, k)] = heap_caps_calloc(1, sizeof(road_t), MALLOC_CAP_SPIRAM);
+                if (s_road[slot_of(i, k)] == NULL) {
+                    ESP_LOGE(TAG, "No memory for location %d's traffic", i);
+                }
             }
         }
     }
@@ -472,12 +481,12 @@ lv_obj_t *road_build(lv_obj_t *screen)
     return s_root;
 }
 
-void road_enter(int loc)
+void road_enter(int loc, int cam)
 {
-    s_loc = loc;
+    s_slot = slot_of(loc, cam);
     s_failed = false;
-    if (s_px_loc != loc) {
-        s_px_failed = false; /* another location's picture */
+    if (s_px_slot != s_slot) {
+        s_px_failed = false; /* another screen's picture */
     }
     lv_label_set_text_fmt(s_title, "Trafikk ved %s", g_cfg->locations[loc].name);
     road_show();
@@ -493,7 +502,7 @@ void road_release(void)
     lv_image_cache_drop(&s_dsc);
     heap_caps_free(s_px);
     s_px = NULL;
-    s_px_loc = -1;
+    s_px_slot = -1;
     s_px_cam[0] = '\0';
     s_px_at.valid = false;
     esp_lv_adapter_unlock();
@@ -543,10 +552,10 @@ static esp_err_t fetch_sted(const char *base, double lat, double lon, int km, co
     return err;
 }
 
-/* Camera `cam`'s picture for location `loc`. Decoded straight into the
+/* Camera `cam`'s picture for screen `slot`. Decoded straight into the
  * pixels on show, under the lock (a few tens of ms): PSRAM is too short
  * for a second picture to decode into while the first stays. */
-static bool fetch_picture(const char *base, int loc, const char *cam)
+static bool fetch_picture(const char *base, int slot, const char *cam)
 {
     char path[96];
     if (!road_image_path(cam, RD_IMG_W, RD_IMG_H, path, sizeof(path))) {
@@ -586,12 +595,12 @@ static bool fetch_picture(const char *base, int loc, const char *cam)
         .data_size = RD_IMG_W * RD_IMG_H * 2,
     };
     /* A failed decode may have left half a picture: none shown then. */
-    s_px_loc = ok ? loc : -1;
+    s_px_slot = ok ? slot : -1;
     snprintf(s_px_cam, sizeof(s_px_cam), "%s", ok ? cam : "");
     if (ok) {
         stamp_now(&s_px_at);
     }
-    if (loc == s_loc) {
+    if (slot == s_slot) {
         picture_show();
         lv_obj_invalidate(s_canvas);
     }
@@ -600,55 +609,59 @@ static bool fetch_picture(const char *base, int loc, const char *cam)
     return ok;
 }
 
-/* `loc`'s messages and travel times, if due; false if that failed. */
-static bool refresh_sted(const char *base, int loc)
+/* What screen `slot` says, if due; false if that failed. */
+static bool refresh_sted(const char *base, int slot)
 {
-    if (stamp_fresh(&s_at[loc], RD_FETCH_MS)) {
+    const int loc = slot / APP_CONFIG_ROAD_CAMS;
+    if (stamp_fresh(&s_at[slot], RD_FETCH_MS)) {
         return true;
     }
     const double lat = atof(g_cfg->locations[loc].lat), lon = atof(g_cfg->locations[loc].lon);
-    const esp_err_t err = fetch_sted(base, lat, lon, g_cfg->road_km[loc], g_cfg->road_cam[loc],
-                                     g_cfg->road_routes[loc], s_scratch);
+    char cam[APP_CONFIG_ROAD_CAM_MAX];
+    app_config_road_cam_id(g_cfg, loc, slot % APP_CONFIG_ROAD_CAMS, cam);
+    const esp_err_t err = fetch_sted(base, lat, lon, g_cfg->road_km[loc], cam, g_cfg->road_routes[loc], s_scratch);
     if (err != ESP_OK) {
         diag_fail(DIAG_ROAD, err);
         return false;
     }
     diag_ok(DIAG_ROAD);
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
-        *s_road[loc] = *s_scratch;
-        stamp_now(&s_at[loc]);
+        *s_road[slot] = *s_scratch;
+        stamp_now(&s_at[slot]);
         esp_lv_adapter_unlock();
     }
-    ESP_LOGI(TAG, "Traffic[%d]: camera %s, %d of %d messages", loc, s_scratch->has_cam ? "found" : "none",
-             s_scratch->count, s_scratch->total);
+    ESP_LOGI(TAG, "Traffic[%d]: camera %d %s, %d of %d messages", loc, slot % APP_CONFIG_ROAD_CAMS + 1,
+             s_scratch->has_cam ? "found" : "none", s_scratch->count, s_scratch->total);
     return true;
 }
 
-/* The camera whose picture `loc` needs now, into cam (ROAD_ID_MAX): every
+/* The camera whose picture screen `slot` needs now, into cam (ROAD_ID_MAX): every
  * minute while on show, the camera's own pace. False if none. */
-static bool picture_due(int loc, char *cam)
+static bool picture_due(int slot, char *cam)
 {
-    const road_t *r = stamp_fresh(&s_at[loc], RD_KEEP_MS) ? s_road[loc] : NULL;
+    const road_t *r = stamp_fresh(&s_at[slot], RD_KEEP_MS) ? s_road[slot] : NULL;
     if (r == NULL || !r->has_cam ||
-        (s_px != NULL && s_px_loc == loc && strcmp(s_px_cam, r->cam_id) == 0 && stamp_fresh(&s_px_at, RD_IMAGE_MS))) {
+        (s_px != NULL && s_px_slot == slot && strcmp(s_px_cam, r->cam_id) == 0 && stamp_fresh(&s_px_at, RD_IMAGE_MS))) {
         return false;
     }
     snprintf(cam, ROAD_ID_MAX, "%s", r->cam_id);
     return true;
 }
 
-void road_prefetch(int loc, bool picture)
+void road_prefetch(int loc, int cam_no, bool picture)
 {
+    const int slot = slot_of(loc, cam_no);
     char base[APP_CONFIG_OTA_URL_MAX + 8], cam[ROAD_ID_MAX];
     app_config_road_url(g_cfg->ota_url, base, sizeof(base));
-    if (base[0] != '\0' && s_road[loc] != NULL && refresh_sted(base, loc) && picture && picture_due(loc, cam)) {
-        fetch_picture(base, loc, cam);
+    if (base[0] != '\0' && s_road[slot] != NULL && refresh_sted(base, slot) && picture && picture_due(slot, cam)) {
+        fetch_picture(base, slot, cam);
     }
 }
 
-uint32_t road_poll(int loc, int for_view)
+uint32_t road_poll(int loc, int cam_no, int for_view)
 {
-    if (s_road[loc] == NULL) {
+    const int slot = slot_of(loc, cam_no);
+    if (s_road[slot] == NULL) {
         diag_fail(DIAG_ROAD, ESP_ERR_NO_MEM);
         if (lock_for_view(for_view)) {
             lv_label_set_text(g_status_label, "Ikke nok minne til trafikkskjermen.");
@@ -665,16 +678,16 @@ uint32_t road_poll(int loc, int for_view)
         }
         return RD_FETCH_MS;
     }
-    const bool failed = !refresh_sted(base, loc);
+    const bool failed = !refresh_sted(base, slot);
     char cam[ROAD_ID_MAX];
-    if (g_view_index == for_view && picture_due(loc, cam)) {
+    if (g_view_index == for_view && picture_due(slot, cam)) {
         /* What the text says first: the camera may be slow. */
         if (!failed && lock_for_view(for_view)) {
             s_failed = false;
             road_show();
             esp_lv_adapter_unlock();
         }
-        const bool got = fetch_picture(base, loc, cam);
+        const bool got = fetch_picture(base, slot, cam);
         if (!got) {
             ESP_LOGW(TAG, "No picture from the camera");
         }

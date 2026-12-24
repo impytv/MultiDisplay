@@ -123,13 +123,14 @@ lv_obj_t *g_status_label;
 typedef struct {
     uint8_t kind; /* stop_kind_t */
     uint8_t loc;  /* location index; unused for the overview */
+    uint8_t cam;  /* a traffic screen's camera, from 0 */
 } view_stop_t;
 /* The screens one for the display (overview, calendar, month, clock,
  * Spotify, Sonos, Europe, ISS, pictures), and the most a location can have
- * (build_stops' order[]). */
+ * (build_stops' order[]), with a traffic screen for each camera. */
 #define STOPS_GLOBAL  10
 #define STOPS_PER_LOC 11
-static view_stop_t s_stops[STOPS_GLOBAL + STOPS_PER_LOC * APP_CONFIG_MAX_LOCATIONS];
+static view_stop_t s_stops[STOPS_GLOBAL + (STOPS_PER_LOC + APP_CONFIG_ROAD_CAMS - 1) * APP_CONFIG_MAX_LOCATIONS];
 static int s_stop_count;
 static bool s_any_radar;      /* some location shows aircraft, ships or rain (they share the radar screen) */
 static bool s_any_departures; /* some location shows a departure board */
@@ -359,34 +360,34 @@ static void build_stops(void)
 {
     s_stop_count = 0;
     if (g_cfg->ov_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_OVERVIEW, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_OVERVIEW };
     }
     if (g_cfg->cal_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_CALENDAR, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_CALENDAR };
     }
     if (g_cfg->mon_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_MONTH, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_MONTH };
     }
     if (g_cfg->clk_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_CLOCK, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_CLOCK };
     }
     if (g_cfg->sp_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_SPOTIFY, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_SPOTIFY };
     }
     if (g_cfg->so_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_SONOS, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_SONOS };
     }
     if (g_cfg->sat_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_SAT_EUROPE, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_SAT_EUROPE };
     }
     if (g_cfg->iss_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_ISS, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_ISS };
     }
     if (g_cfg->pic_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_PICTURES, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_PICTURES };
     }
     if (g_cfg->al_show) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_ALARM, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_ALARM };
     }
     static const struct {
         uint16_t show;
@@ -400,8 +401,10 @@ static void build_stops(void)
     _Static_assert(sizeof(order) / sizeof(order[0]) == STOPS_PER_LOC, "s_stops sized for every screen");
     for (int i = 0; i < g_cfg->location_count; i++) {
         for (size_t k = 0; k < sizeof(order) / sizeof(order[0]); k++) {
-            if (g_cfg->show[i] & order[k].show) {
-                s_stops[s_stop_count++] = (view_stop_t){ order[k].kind, (uint8_t)i };
+            const int screens = !(g_cfg->show[i] & order[k].show) ? 0
+                              : order[k].kind == STOP_ROAD ? app_config_road_cams(g_cfg, i) : 1;
+            for (int c = 0; c < screens; c++) {
+                s_stops[s_stop_count++] = (view_stop_t){ order[k].kind, (uint8_t)i, (uint8_t)c };
             }
         }
         if (g_cfg->show[i] & (APP_SHOW_RADAR | APP_SHOW_SHIPS | APP_SHOW_RAIN)) {
@@ -432,7 +435,7 @@ static void build_stops(void)
     assert(s_stop_count <= (int)(sizeof(s_stops) / sizeof(s_stops[0])));
     /* Every location shows at least one screen; just in case, never none. */
     if (s_stop_count == 0) {
-        s_stops[s_stop_count++] = (view_stop_t){ STOP_OVERVIEW, 0 };
+        s_stops[s_stop_count++] = (view_stop_t){ .kind = STOP_OVERVIEW };
     }
 }
 
@@ -519,7 +522,7 @@ static void view_enter(int idx)
         tide_enter(stop->loc);
         break;
     case STOP_ROAD:
-        road_enter(stop->loc);
+        road_enter(stop->loc, stop->cam);
         break;
     case STOP_AURORA:
         aurora_screen_enter(stop->loc);
@@ -609,6 +612,13 @@ static lv_timer_t *s_nav_timer;
 static lv_point_t s_nav_press;   /* where the last press on the menu began */
 static bool s_edge_press;        /* a press from the bottom edge: a tap or a swipe, not yet known */
 static lv_point_t s_edge_start;
+
+/* A traffic screen's number among its location's, from 1; 0 if there is but
+ * one, or for another kind of screen. */
+static int stop_number(const view_stop_t *st)
+{
+    return st->kind == STOP_ROAD && app_config_road_cams(g_cfg, st->loc) > 1 ? st->cam + 1 : 0;
+}
 
 static const char *const STOP_TITLES[] = {
     [STOP_OVERVIEW] = "Oversikt", [STOP_WEATHER] = "V\xC3\xA6r", [STOP_RADAR] = "Fly", [STOP_SHIPS] = "Skip",
@@ -752,7 +762,12 @@ static void nav_open(lv_obj_t *screen)
             lv_obj_set_style_text_color(b, dark ? lv_color_white() : lv_color_hex(0x202020), 0);
         }
         lv_obj_t *l = lv_label_create(b);
-        lv_label_set_text(l, STOP_TITLES[st->kind]);
+        const int number = stop_number(st);
+        if (number > 0) {
+            lv_label_set_text_fmt(l, "%s %d", STOP_TITLES[st->kind], number);
+        } else {
+            lv_label_set_text(l, STOP_TITLES[st->kind]);
+        }
     }
     s_nav_timer = lv_timer_create(nav_timer_cb, NAV_CLOSE_MS, NULL);
 }
@@ -974,14 +989,14 @@ static void prefetch(void)
     if (next.kind == STOP_DEPARTURES) {
         departures_prefetch(next.loc);
     } else if (next.kind == STOP_ROAD) {
-        road_prefetch(next.loc, s_stops[g_view_index].kind != STOP_ROAD && psram >= PREFETCH_PICTURE);
+        road_prefetch(next.loc, next.cam, s_stops[g_view_index].kind != STOP_ROAD && psram >= PREFETCH_PICTURE);
     }
 }
 
 /* /screen, when allowed on the setup page (g_cfg->screen_ctl): with no
  * query, the screens a tap cycles through and which is on show; with
- * ?vis=N (1-based, as listed) or ?sted=N&type=tidevann, switch to that one
- * as a tap would, so /screen.png can capture it. */
+ * ?vis=N (1-based, as listed) or ?sted=N&type=tidevann (and for traffic
+ * &kamera=N), switch to that one as a tap would, so /screen.png can capture it. */
 static const char *const STOP_NAMES[] = {
     [STOP_OVERVIEW] = "oversikt", [STOP_WEATHER] = "vaer", [STOP_RADAR] = "fly", [STOP_SHIPS] = "skip",
     [STOP_RAIN] = "nedbor", [STOP_DEPARTURES] = "avganger", [STOP_AIR] = "luft", [STOP_WEEK] = "uke",
@@ -1016,6 +1031,9 @@ static esp_err_t screen_send_list(httpd_req_t *req)
         if (!stop_is_global(st->kind)) {
             cJSON_AddNumberToObject(o, "sted", st->loc + 1);
             cJSON_AddStringToObject(o, "navn", g_cfg->locations[st->loc].name);
+            if (stop_number(st) > 0) {
+                cJSON_AddNumberToObject(o, "kamera", stop_number(st));
+            }
         }
         cJSON_AddItemToArray(list, o);
     }
@@ -1093,10 +1111,13 @@ static esp_err_t screen_handler(httpd_req_t *req)
         char loc[8] = "1";
         httpd_query_key_value(q, "sted", loc, sizeof(loc));
         const int l = atoi(loc) - 1;
+        char cam[8] = "1";
+        httpd_query_key_value(q, "kamera", cam, sizeof(cam));
         for (int i = 0; i < s_stop_count && want < 0; i++) {
             const view_stop_t *st = &s_stops[i];
             const bool global = stop_is_global(st->kind);
-            if (strcmp(STOP_NAMES[st->kind], val) == 0 && (global || st->loc == l)) {
+            if (strcmp(STOP_NAMES[st->kind], val) == 0 && (global || st->loc == l) &&
+                (st->kind != STOP_ROAD || st->cam == atoi(cam) - 1)) {
                 want = i;
             }
         }
@@ -1651,7 +1672,7 @@ static void yr_weather_task(void *arg)
                 wait_ms = tide_poll(stop->loc, active_view);
                 break;
             case STOP_ROAD:
-                wait_ms = road_poll(stop->loc, active_view);
+                wait_ms = road_poll(stop->loc, stop->cam, active_view);
                 break;
             case STOP_AURORA:
                 wait_ms = aurora_screen_poll(stop->loc, active_view);
@@ -1734,7 +1755,7 @@ static void yr_weather_task(void *arg)
             const bool unsaved = !s_view_auto && active_view != saved_view;
             if (unsaved && now - view_since >= pdMS_TO_TICKS(LAST_VIEW_SAVE_MS)) {
                 app_config_save_last_view(stop->kind,
-                                          stop_is_global(stop->kind) ? NULL : &g_cfg->locations[stop->loc]);
+                                          stop_is_global(stop->kind) ? NULL : &g_cfg->locations[stop->loc], stop->cam);
                 saved_view = active_view;
                 continue;
             }
@@ -1863,13 +1884,15 @@ void app_main(void)
     weather_init();
     uint8_t kinds[sizeof(s_stops) / sizeof(s_stops[0])];
     int8_t locs[sizeof(s_stops) / sizeof(s_stops[0])];
+    uint8_t cams[sizeof(s_stops) / sizeof(s_stops[0])];
     int alarm_stop = -1;
     for (int i = 0; i < s_stop_count; i++) {
         kinds[i] = s_stops[i].kind;
         locs[i] = stop_is_global(s_stops[i].kind) ? -1 : (int8_t)s_stops[i].loc;
+        cams[i] = s_stops[i].cam;
         alarm_stop = s_stops[i].kind == STOP_ALARM ? i : alarm_stop;
     }
-    s_saved_view = app_config_find_last_view(g_cfg, kinds, locs, s_stop_count);
+    s_saved_view = app_config_find_last_view(g_cfg, kinds, locs, cams, s_stop_count);
     s_safe_start = crash_loop();
     if (s_safe_start) {
         ESP_LOGE(TAG, "Crashed %u times in a row soon after starting: on the first screen, the rotation off",

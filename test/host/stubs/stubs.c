@@ -174,7 +174,9 @@ esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *v, size_t len)
 esp_err_t nvs_set_u8(nvs_handle_t h, const char *k, uint8_t v) { return put(k, &v, 1); }
 esp_err_t nvs_set_u16(nvs_handle_t h, const char *k, uint16_t v) { return put(k, &v, 2); }
 esp_err_t nvs_get_i32(nvs_handle_t h, const char *k, int32_t *out) { return get(k, out, NULL, 4); }
+esp_err_t nvs_get_u32(nvs_handle_t h, const char *k, uint32_t *out) { return get(k, out, NULL, 4); }
 esp_err_t nvs_set_i32(nvs_handle_t h, const char *k, int32_t v) { return put(k, &v, 4); }
+esp_err_t nvs_set_u32(nvs_handle_t h, const char *k, uint32_t v) { return put(k, &v, 4); }
 size_t g_nvs_free = 1000;
 esp_err_t nvs_get_stats(const char *part, nvs_stats_t *st)
 {

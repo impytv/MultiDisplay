@@ -86,6 +86,10 @@
 #define APP_CONFIG_ROAD_KM_MIN     1
 #define APP_CONFIG_ROAD_KM_MAX     100
 #define APP_CONFIG_ROAD_CAM_MAX    33
+/* A location's cameras at most, each a traffic screen of its own; those
+ * after the first are kept apart, by commas. */
+#define APP_CONFIG_ROAD_CAMS       4
+#define APP_CONFIG_ROAD_MORE_MAX   ((APP_CONFIG_ROAD_CAMS - 1) * APP_CONFIG_ROAD_CAM_MAX)
 /* The traffic screen's travel-time routes chosen: up to 4 ids, by commas. */
 #define APP_CONFIG_ROAD_ROUTES_N   4
 #define APP_CONFIG_ROAD_ROUTES_MAX 136
@@ -221,6 +225,7 @@ typedef struct {
      * its road camera ("" = the nearest; letters, digits, '_' and '-'). */
     uint16_t road_km[APP_CONFIG_MAX_LOCATIONS]; /* in [APP_CONFIG_ROAD_KM_MIN, APP_CONFIG_ROAD_KM_MAX] */
     char road_cam[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_CAM_MAX];
+    char road_more[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_MORE_MAX]; /* the cameras after it, "" = none */
     char road_routes[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_ROUTES_MAX]; /* "" = the nearest */
     /* The stops and lines of location i's departure board ("" = none). */
     char departures[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_DEPARTURES_MAX];
@@ -446,6 +451,15 @@ bool app_config_ota_url_valid(const char *url);
  * digits, '_' and '-' only. */
 bool app_config_road_cam_valid(const char *id);
 
+/* Whether `ids` may be a location's cameras after the first: "" (none), or
+ * 1 to APP_CONFIG_ROAD_CAMS - 1 ids, by commas. */
+bool app_config_road_more_valid(const char *ids);
+
+/* How many cameras, and so traffic screens, location `loc` has (at least
+ * one), and the id of number `n` (from 0; "" = the nearest). */
+int app_config_road_cams(const app_config_t *cfg, int loc);
+void app_config_road_cam_id(const app_config_t *cfg, int loc, int n, char id[APP_CONFIG_ROAD_CAM_MAX]);
+
 /* Whether `ids` may be the travel-time routes chosen: "" (the nearest), or
  * 1 to APP_CONFIG_ROAD_ROUTES_N ids as app_config_road_cam_valid's, by
  * commas. */
@@ -521,13 +535,15 @@ bool app_config_email_valid(const char *text);
 /* The screen on show, kept so that a restart of any kind comes back up
  * with it: its kind and, for a location's, where the location is - not its
  * number among the screens, which changes as screens are turned on and off
- * and locations moved. `loc` is NULL for the screens one for the display. */
-esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc);
+ * and locations moved. `loc` is NULL for the screens one for the display;
+ * `cam` is a traffic screen's camera (from 0), 0 for the others. */
+esp_err_t app_config_save_last_view(uint8_t kind, const app_location_t *loc, uint8_t cam);
 
-/* Which of `n` screens that was: kinds[i] of location locs[i] (-1: none).
- * If that very one is gone, the first of its kind; else 0. One saved by
+/* Which of `n` screens that was: kinds[i] of location locs[i] (-1: none)
+ * with camera cams[i]. If that very one is gone, the first of its kind; else 0. One saved by
  * 1.47 and before is a number, and is taken as such. */
-int app_config_find_last_view(const app_config_t *cfg, const uint8_t *kinds, const int8_t *locs, int n);
+int app_config_find_last_view(const app_config_t *cfg, const uint8_t *kinds, const int8_t *locs,
+                              const uint8_t *cams, int n);
 
 /* Only the setup password (web_pass), as kept (wifi_provision_pass_keep):
  * main.c hashes one saved as typed by 1.46 and before. */

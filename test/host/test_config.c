@@ -83,6 +83,7 @@ void test_config(void)
     a.show[0] = APP_SHOW_WEATHER | APP_SHOW_TIDE | APP_SHOW_ROAD;
     a.road_km[0] = 25;
     snprintf(a.road_cam[0], sizeof(a.road_cam[0]), "3000047_2");
+    snprintf(a.road_more[0], sizeof(a.road_more[0]), "0329003_1,1229052_2");
     snprintf(a.road_routes[0], sizeof(a.road_routes[0]), "100141,100142");
     a.cal_show = 1;
     a.ov_show = 0;
@@ -185,6 +186,8 @@ void test_config(void)
     CHECK_STR(c.road_cam[0], "3000047_2");
     CHECK_INT(c.road_km[1], APP_CONFIG_ROAD_KM_DEFAULT); /* not set: the default */
     CHECK_STR(c.road_cam[1], "");
+    CHECK_STR(c.road_more[0], "0329003_1,1229052_2");
+    CHECK_STR(c.road_more[1], "");
     CHECK_STR(c.road_routes[0], "100141,100142");
     CHECK_STR(c.road_routes[1], "");
     CHECK(c.cal_show && c.cal_rotate && c.cal_url[0][0] == '\0'); /* the calendar addresses aren't in it */
@@ -451,10 +454,11 @@ void test_config(void)
      * an address: the default and the nearest. */
     CHECK(app_config_from_json("{\"format\":\"multidisplay-innstillinger\",\"version\":1,\"locations\":"
                                "[{\"name\":\"X\",\"lat\":\"60\",\"lon\":\"10\",\"traffic_km\":500,"
-                               "\"traffic_camera\":\"x&y=1\",\"traffic_routes\":\"1,x&y\"}]}", &c, NULL, NULL,
+                               "\"traffic_camera\":\"x&y=1\",\"traffic_cameras_more\":\"1,2,3,4\",\"traffic_routes\":\"1,x&y\"}]}", &c, NULL, NULL,
                                err, sizeof(err)));
     CHECK_INT(c.road_km[0], APP_CONFIG_ROAD_KM_DEFAULT);
     CHECK_STR(c.road_cam[0], "");
+    CHECK_STR(c.road_more[0], "");                                 /* one too many */
     CHECK_STR(c.road_routes[0], "");
 
     /* A ship centre with bad coordinates is dropped: ships around the location. */
@@ -521,19 +525,73 @@ void test_config(void)
     snprintf(a.locations[0].lon, sizeof(a.locations[0].lon), "10.7");
     a.locations[1] = a.locations[0];
     snprintf(a.locations[1].lat, sizeof(a.locations[1].lat), "60.4");
-    const uint8_t kinds[] = { STOP_OVERVIEW, STOP_WEATHER, STOP_ROAD, STOP_WEATHER, STOP_ROAD };
-    const int8_t locs[] = { -1, 0, 0, 1, 1 };
+    const uint8_t kinds[] = { STOP_OVERVIEW, STOP_WEATHER, STOP_ROAD, STOP_WEATHER, STOP_ROAD, STOP_ROAD };
+    const int8_t locs[] = { -1, 0, 0, 1, 1, 1 };
+    const uint8_t cams[] = { 0, 0, 0, 0, 0, 1 };
     nvs_handle_t vh;
     test_nvs_clear();
-    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 0);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 5), 0);
     CHECK(nvs_open("multidisplay", NVS_READWRITE, &vh) == ESP_OK);
     CHECK(nvs_set_u8(vh, "view", 3) == ESP_OK); /* a number: 1.47 */
-    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 3);
-    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 3), 0);
-    CHECK(app_config_save_last_view(STOP_ROAD, &a.locations[1]) == ESP_OK);
-    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 4);
-    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 4), 2);     /* that place gone: the first road */
-    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 2), 0);
-    CHECK(app_config_save_last_view(STOP_OVERVIEW, NULL) == ESP_OK);
-    CHECK_INT(app_config_find_last_view(&a, kinds, locs, 5), 0);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 5), 3);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 3), 0);
+    CHECK(app_config_save_last_view(STOP_ROAD, &a.locations[1], 0) == ESP_OK);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 5), 4);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 4), 2);     /* that place gone: the first road */
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 2), 0);
+    CHECK(app_config_save_last_view(STOP_ROAD, &a.locations[1], 1) == ESP_OK);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 6), 5);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 5), 2); /* that camera gone */
+    CHECK(app_config_save_last_view(STOP_OVERVIEW, NULL, 0) == ESP_OK);
+    CHECK_INT(app_config_find_last_view(&a, kinds, locs, cams, 5), 0);
+
+    /* A location's cameras: the first (or the nearest), and those after. */
+    char id[APP_CONFIG_ROAD_CAM_MAX];
+    memset(a.road_cam, 0, sizeof(a.road_cam));
+    memset(a.road_more, 0, sizeof(a.road_more));
+    CHECK_INT(app_config_road_cams(&a, 1), 1);
+    app_config_road_cam_id(&a, 1, 0, id);
+    CHECK_STR(id, "");
+    snprintf(a.road_more[1], sizeof(a.road_more[1]), "11_1,22_2,33_3");
+    CHECK_INT(app_config_road_cams(&a, 1), 4);
+    app_config_road_cam_id(&a, 1, 0, id);
+    CHECK_STR(id, "");
+    app_config_road_cam_id(&a, 1, 1, id);
+    CHECK_STR(id, "11_1");
+    app_config_road_cam_id(&a, 1, 3, id);
+    CHECK_STR(id, "33_3");
+    app_config_road_cam_id(&a, 1, 4, id);
+    CHECK_STR(id, "");
+    CHECK(app_config_road_more_valid("") && app_config_road_more_valid("1,2,3"));
+    CHECK(!app_config_road_more_valid("1,2,3,4") && !app_config_road_more_valid("1,,2") &&
+          !app_config_road_more_valid(",1") && !app_config_road_more_valid("1,x&y"));
+    /* Three ids as long as they may be just fit. */
+    char ids3[APP_CONFIG_ROAD_MORE_MAX + 1];
+    memset(ids3, 'a', sizeof(ids3));
+    ids3[32] = ids3[65] = ',';
+    ids3[98] = '\0';
+    CHECK(app_config_road_more_valid(ids3));
+    ids3[98] = 'a';
+    ids3[99] = '\0';
+    CHECK(!app_config_road_more_valid(ids3));
+
+    /* Saved only as far as they go, and gone again when removed. */
+    size_t len = 0;
+    test_nvs_clear();
+    CHECK(app_config_save(&a) == ESP_OK);
+    app_config_load(&b);
+    CHECK(memcmp(a.road_more, b.road_more, sizeof(a.road_more)) == 0);
+    CHECK(nvs_get_blob(vh, "roadmore", NULL, &len) == ESP_OK && len == 2 * sizeof(a.road_more[0]));
+    /* The first camera changed by firmware that doesn't know of the others. */
+    char other[sizeof(a.road_cam)] = "";
+    snprintf(other + APP_CONFIG_ROAD_CAM_MAX, APP_CONFIG_ROAD_CAM_MAX, "99_9");
+    CHECK(nvs_set_blob(vh, "roadcams", other, sizeof(other)) == ESP_OK);
+    app_config_load(&b);
+    CHECK_STR(b.road_cam[1], "99_9");
+    CHECK_INT(app_config_road_cams(&b, 1), 1);
+    a.road_more[1][0] = '\0';
+    CHECK(app_config_save(&a) == ESP_OK);
+    CHECK(nvs_get_blob(vh, "roadmore", NULL, &len) == ESP_ERR_NVS_NOT_FOUND);
+    app_config_load(&b);
+    CHECK_INT(app_config_road_cams(&b, 1), 1);
 }

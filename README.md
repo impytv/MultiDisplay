@@ -234,7 +234,8 @@ with a throwaway key, so displays won't accept it.
     on show. `/screen?vis=9` or `/screen?sted=2&type=tidevann` switches to
     one as a tap would (types: `oversikt`, `kalender`, `maned`, `klokke`, `vaer`, `uke`, `fly`,
     `skip`, `nedbor`, `avganger`, `luft`, `tidevann`, `europa`, `satellitt`, `iss`, `bilder`;
-    `sted` counts from 1),
+    `sted` counts from 1, as does `kamera`, for a location with several
+    traffic cameras: `/screen?sted=1&type=trafikk&kamera=2`),
     so `/screen.png` can capture it. Refused unless **Tillat å velge skjerm
     over nettet** is ticked under **Vedlikehold → Skjermbilder** (off by
     default; per display, so not in settings backups).
@@ -587,7 +588,14 @@ around it, from Statens vegvesen's DATEX II data:
   on show, with the camera's name, which way it looks, the road and when
   the picture was taken (marked in orange when over half an hour old). The
   nearest camera unless another is chosen under **Kamera**: the setup page
-  lists the 40 nearest, with a small picture of the one chosen.
+  lists the 40 nearest, with a small picture of the one chosen. **+ Legg til
+  et kamera** adds more, up to four for a location, each with a traffic
+  screen of its own (with the road weather nearest that camera; the messages
+  and travel times are the location's), after one another in the order
+  chosen and all in the rotation or none. They are named **Trafikk 1**,
+  **Trafikk 2**... in the screen menu and on the navigation page. In a
+  backup the first is `traffic_camera` and the rest `traffic_cameras_more`,
+  by commas; firmware before 1.49 shows the first only.
 - **The road weather** measured nearest the camera (within 15 km, else
   nearest the location): air and road surface temperature, wind and gusts,
   the road's condition (*Våt veg*, *Snø på vegen*, *Is på vegen*...),

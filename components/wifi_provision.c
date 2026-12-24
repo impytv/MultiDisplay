@@ -224,9 +224,10 @@ static char *build_screen_settings(char *p, char *end, const app_config_t *cfg, 
                       "sj&oslash;en hvis skjermen viser mye land.</small></div>");
         break;
     case APP_SHOW_ROAD: {
-        /* The camera: a choice among the nearest, listed by the page's
+        /* The cameras: choices among the nearest, listed by the page's
          * script from the update site's veg/ service (data-veg); kept in
-         * the hidden roadcam field, which moves with the location. */
+         * the hidden roadcam field, by commas (the first empty for the
+         * nearest), which moves with the location. */
         char veg[APP_CONFIG_OTA_URL_MAX + 8];
         app_config_road_url(cfg->ota_url, veg, sizeof(veg));
         p = buf_append(p, end, "<div data-need=rd><label>Radius for trafikkmeldinger (km)</label>"
@@ -236,12 +237,16 @@ static char *build_screen_settings(char *p, char *end, const app_config_t *cfg, 
                       filled ? cfg->road_km[i] : APP_CONFIG_ROAD_KM_DEFAULT, APP_CONFIG_ROAD_KM_DEFAULT, i);
         if (filled) {
             p = html_escape_append(p, end, cfg->road_cam[i]);
+            if (cfg->road_more[i][0] != '\0') {
+                p = buf_append(p, end, ",");
+                p = html_escape_append(p, end, cfg->road_more[i]);
+            }
         }
-        p = buf_append(p, end, "\"><select class=rcs data-veg=\"");
+        p = buf_append(p, end, "\"><div class=rcs data-cams=%d data-veg=\"", APP_CONFIG_ROAD_CAMS);
         p = html_escape_append(p, end, veg);
-        p = buf_append(p, end, "\"><option value=''>N&aelig;rmeste kamera</option></select>"
-                      "<img class=rci alt='' hidden>"
-                      "<small>Bilde fra et av Statens vegvesens vegkameraer, v&aelig;ret m&aring;lt ved vegen "
+        p = buf_append(p, end, "\"></div>"
+                      "<small>Hvert kamera f&aring;r sin egen trafikkskjerm. "
+                      "Bilde fra et av Statens vegvesens vegkameraer, v&aelig;ret m&aring;lt ved vegen "
                       "n&aelig;rmest kameraet, og trafikkmeldingene innenfor radiusen. Hentes gjennom "
                       "oppdateringssiden, som m&aring; ha brukernavn og passord til Vegvesenets DATEX-data.</small>"
                       "<label>Reisetider</label><input name=roadrts%d type=hidden value=\"", i);
@@ -1945,10 +1950,12 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
     uint16_t rain_km[APP_CONFIG_MAX_LOCATIONS] = { 0 };
     uint16_t road_km[APP_CONFIG_MAX_LOCATIONS] = { 0 };
     char road_cam[APP_CONFIG_MAX_LOCATIONS][APP_CONFIG_ROAD_CAM_MAX] = { 0 };
+    char (*road_more)[APP_CONFIG_ROAD_MORE_MAX] = calloc(APP_CONFIG_MAX_LOCATIONS, APP_CONFIG_ROAD_MORE_MAX);
     char (*deps)[APP_CONFIG_DEPARTURES_MAX] = calloc(APP_CONFIG_MAX_LOCATIONS, APP_CONFIG_DEPARTURES_MAX);
     char (*road_rts)[APP_CONFIG_ROAD_ROUTES_MAX] = calloc(APP_CONFIG_MAX_LOCATIONS, APP_CONFIG_ROAD_ROUTES_MAX);
     app_location_t *ship_at = calloc(APP_CONFIG_MAX_LOCATIONS, sizeof(*ship_at));
-    if (deps == NULL || ship_at == NULL || road_rts == NULL) {
+    if (deps == NULL || ship_at == NULL || road_rts == NULL || road_more == NULL) {
+        free(road_more);
         free(deps);
         free(ship_at);
         free(road_rts);
@@ -1985,6 +1992,7 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         if (!app_config_coord_valid(lat, true) || !app_config_coord_valid(lon, false)) {
             free(deps);
             free(ship_at);
+            free(road_more);
             free(road_rts);
             httpd_resp_set_status(req, "400 Bad Request");
             return httpd_resp_sendstr(req,
@@ -2082,8 +2090,19 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         road_km[n] = (km >= APP_CONFIG_ROAD_KM_MIN && km <= APP_CONFIG_ROAD_KM_MAX)
                          ? (uint16_t)km : APP_CONFIG_ROAD_KM_DEFAULT;
         snprintf(key, sizeof(key), "roadcam%d", i);
-        if (!form_field(body, key, road_cam[n], sizeof(road_cam[n])) || !app_config_road_cam_valid(road_cam[n])) {
-            road_cam[n][0] = '\0'; /* the nearest */
+        char cams[APP_CONFIG_ROAD_CAM_MAX + APP_CONFIG_ROAD_MORE_MAX];
+        if (!form_field(body, key, cams, sizeof(cams))) {
+            cams[0] = '\0';
+        }
+        char *more = strchr(cams, ',');
+        if (more != NULL) {
+            *more++ = '\0';
+            if (app_config_road_more_valid(more)) {
+                snprintf(road_more[n], sizeof(road_more[n]), "%s", more);
+            }
+        }
+        if (app_config_road_cam_valid(cams)) { /* else the nearest */
+            snprintf(road_cam[n], sizeof(road_cam[n]), "%s", cams);
         }
         snprintf(key, sizeof(key), "roadrts%d", i);
         if (!form_field(body, key, road_rts[n], APP_CONFIG_ROAD_ROUTES_MAX) ||
@@ -2130,12 +2149,14 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         cfg->road_km[i] = road_km[i] ? road_km[i] : APP_CONFIG_ROAD_KM_DEFAULT;
     }
     memcpy(cfg->road_cam, road_cam, sizeof(cfg->road_cam));
+    memcpy(cfg->road_more, road_more, sizeof(cfg->road_more));
     memcpy(cfg->road_routes, road_rts, sizeof(cfg->road_routes));
     memcpy(cfg->departures, deps, sizeof(cfg->departures));
     memcpy(cfg->ship_at, ship_at, sizeof(cfg->ship_at));
     free(deps);
     free(ship_at);
     free(road_rts);
+    free(road_more);
 
     if (app_config_save(cfg) != ESP_OK) {
         return httpd_resp_send_500(req);

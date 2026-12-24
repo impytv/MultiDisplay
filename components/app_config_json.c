@@ -179,6 +179,9 @@ char *app_config_to_json_alarms(const app_config_t *c, bool secrets, const own_e
         cJSON_AddStringToObject(l, "departures", c->departures[i]);
         cJSON_AddNumberToObject(l, "traffic_km", c->road_km[i]);
         cJSON_AddStringToObject(l, "traffic_camera", c->road_cam[i]);
+        if (c->road_more[i][0] != '\0') {
+            cJSON_AddStringToObject(l, "traffic_cameras_more", c->road_more[i]);
+        }
         cJSON_AddStringToObject(l, "traffic_routes", c->road_routes[i]);
         cJSON_AddItemToArray(locs, l);
     }
@@ -419,6 +422,7 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
             c->departures[i][0] = '\0';
             c->road_km[i] = APP_CONFIG_ROAD_KM_DEFAULT;
             c->road_cam[i][0] = '\0';
+            c->road_more[i][0] = '\0';
             c->road_routes[i][0] = '\0';
             memset(&c->ship_at[i], 0, sizeof(c->ship_at[i]));
             const cJSON *sa = cJSON_GetObjectItemCaseSensitive(l, "ship_centre");
@@ -438,6 +442,9 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
             get_u16(l, "traffic_km", &c->road_km[i]);
             if (!get_str(l, "traffic_camera", c->road_cam[i], sizeof(c->road_cam[i]))) {
                 c->road_cam[i][0] = '\0'; /* unusable: the nearest */
+            }
+            if (!get_str(l, "traffic_cameras_more", c->road_more[i], sizeof(c->road_more[i]))) {
+                c->road_more[i][0] = '\0'; /* unusable: just the first */
             }
             if (!get_str(l, "traffic_routes", c->road_routes[i], sizeof(c->road_routes[i]))) {
                 c->road_routes[i][0] = '\0'; /* unusable: the nearest */

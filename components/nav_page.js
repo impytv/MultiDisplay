@@ -14,12 +14,14 @@
 const N={oversikt:'Oversikt',kalender:'Kalender',maned:'Måned',klokke:'Klokke',spotify:'Spotify',sonos:'Sonos',europa:'Europa',iss:'ISS',bilder:'Bilder',alarm:'Alarmer',vaer:'Vær',uke:'Uke',fly:'Fly',skip:'Skip',
 nedbor:'Nedbør',avganger:'Avganger',luft:'Luft',tidevann:'Tidevann',satellitt:'Satellitt',trafikk:'Trafikk',nordlys:'Nordlys'};
 const nav=document.getElementById('nav'),st=document.createElement('small');
+// A screen's name; traffic screens numbered where a location has more than one camera.
+function lab(s){return(N[s.type]||s.type)+(s.kamera?' '+s.kamera:'')}
 let last=null;
 function show(d){last=d;nav.textContent='';st.textContent='';let grp=null,key=null;
 d.skjermer.forEach(s=>{const k=s.sted?'s'+s.sted:'g';
 if(k!==key){key=k;const h=document.createElement('h2');h.textContent=s.sted?s.navn:'Felles';nav.appendChild(h);
 grp=document.createElement('div');grp.className='navg';nav.appendChild(grp)}
-const b=document.createElement('button');b.type='button';b.textContent=N[s.type]||s.type;
+const b=document.createElement('button');b.type='button';b.textContent=lab(s);
 if(s.vis===d.vises){b.className='on';b.setAttribute('aria-current','true')}
 b.onclick=()=>go(s.vis);grp.appendChild(b)});
 const cur=d.skjermer.find(s=>s.vis===d.vises);
@@ -75,7 +77,7 @@ no.onclick=()=>{URL.revokeObjectURL(img.src);start()};
 send.onclick=()=>{send.disabled=no.disabled=true;st2.className='';st2.textContent='Sender...';
 const s=last&&last.skjermer.find(x=>x.vis===last.vises);
 small(png).then(p=>{const f=new FormData();
-f.append('skjerm',p,'skjerm.png');f.append('tekst',t.value);f.append('skjermtype',s?(N[s.type]||s.type)+(s.navn?' '+s.navn:''):'');
+f.append('skjerm',p,'skjerm.png');f.append('tekst',t.value);f.append('skjermtype',s?lab(s)+(s.navn?' '+s.navn:''):'');
 return fetch('/feil',{method:'POST',body:f}).catch(()=>{throw 'net'})})
 .then(r=>{if(r.status===401){location.reload();throw 0}if(!r.ok)throw r.status;return r.json()})
 .then(()=>{URL.revokeObjectURL(img.src);fe.textContent='';el('p',fe).textContent='Takk! Feilmeldingen er sendt.';
