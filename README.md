@@ -330,7 +330,9 @@ Navigasjonsside**. The screens, in order:
    (blue below 0 °C) and the precipitation summed over that 6-hour block. Shown unless **Vis
    oversikten** under **Andre skjermer → Oversikt** on the setup page is unticked (its **i
    automatisk bytte** puts it in the rotation). **Vis IP-adressen** (off by default) puts the
-   display's own IP address at the top of it, while the WiFi is connected.
+   display's own IP address at the top of it, while the WiFi is connected, and **Vis QR-kode** (off too) a QR
+   code in the lower right corner with `http://` and that address: the navigation page, for phones
+   on the same network. With four or five rows the columns are narrower to make room for it.
 2. **Kalender**, if shown (see [Calendar](#calendar)).
 3. **Månedskalender**, if shown (see [Month calendar](#month-calendar)).
 4. **Klokke**, if shown (see [Clock](#clock)).

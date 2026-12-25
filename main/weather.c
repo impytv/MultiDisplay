@@ -146,6 +146,12 @@ static const char *TAG = "weather";
 #define OV_NAME_W   150            /* wide enough for the alert dot + the longest
                                     * location names (e.g. "Kvaløysletta") on one line */
 #define OV_COL_W    157            /* (800 - OV_X*2 - OV_NAME_W) / OV_COLS   */
+/* The QR code (ov_qr_build) stands under the table with up to OV_QR_ROWS
+ * rows; with more, the columns are narrower (s_ov_col_w) and it stands
+ * beside them. */
+#define OV_QR_ROWS  3
+#define OV_QR_W     120 /* beside the table, the white around it included */
+#define OV_QR_EDGE  6
 #define OV_TITLE_Y  6
 #define OV_HDR_Y    42
 #define OV_BODY_Y   64
@@ -200,6 +206,8 @@ static fetch_stamp_t s_wx_shown_at[APP_CONFIG_MAX_LOCATIONS];
 
 /* Overview table widgets (built only when >= 2 locations). */
 static lv_obj_t *s_ov_title;
+static lv_obj_t *s_ov_ip, *s_ov_qr; /* NULL unless chosen, see ov_ip_timer_cb */
+static int s_ov_col_w = OV_COL_W;
 static lv_obj_t *s_ov_updated; /* top right: how old the oldest forecast is, when old */
 static lv_obj_t *s_ov_hdr[OV_COLS];
 static lv_obj_t *s_ov_name[APP_CONFIG_MAX_LOCATIONS];
@@ -390,18 +398,46 @@ static void set_weather_icon(lv_obj_t *img, const char *symbol_code)
     lv_obj_clear_flag(img, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* The display's IP address on the overview, while it has one: it may come,
- * go or change with the WiFi. In the LVGL task. */
+/* The display's IP address on the overview and the QR code with the link to
+ * it, those chosen, while it has one: it may come, go or change with the
+ * WiFi. In the LVGL task. */
 static void ov_ip_timer_cb(lv_timer_t *t)
 {
-    lv_obj_t *label = lv_timer_get_user_data(t);
-    char text[24] = "";
-    if (wifi_provision_is_up()) {
-        snprintf(text, sizeof(text), "IP: %s", wifi_provision_get_ip());
+    (void)t;
+    static char shown[16];
+    const char *ip = wifi_provision_is_up() ? wifi_provision_get_ip() : "";
+    if (strcmp(ip, shown) == 0) {
+        return;
     }
-    if (strcmp(text, lv_label_get_text(label)) != 0) {
-        lv_label_set_text(label, text);
+    snprintf(shown, sizeof(shown), "%s", ip);
+    if (s_ov_ip != NULL) {
+        lv_label_set_text_fmt(s_ov_ip, shown[0] != '\0' ? "IP: %s" : "%s", shown);
     }
+    if (s_ov_qr != NULL) {
+        char url[32];
+        snprintf(url, sizeof(url), "http://%s", shown);
+        const bool ok = shown[0] != '\0' && lv_qrcode_update(s_ov_qr, url, strlen(url)) == LV_RESULT_OK;
+        lv_obj_update_flag(lv_obj_get_parent(s_ov_qr), LV_OBJ_FLAG_HIDDEN, !ok);
+    }
+}
+
+/* The QR code, on white in the lower right corner; hidden till there is an
+ * address. An address's link takes 25 modules a side, at most. */
+static void ov_qr_build(lv_obj_t *root)
+{
+    const bool beside = s_weather_count > OV_QR_ROWS;
+    const int code = 25 * (beside ? 4 : 5), size = beside ? OV_QR_W : 165;
+    lv_obj_t *box = lv_obj_create(root);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, size, size);
+    lv_obj_set_style_bg_color(box, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_align(box, LV_ALIGN_BOTTOM_RIGHT, -OV_QR_EDGE, -OV_QR_EDGE);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE); /* a tap there is the screen's */
+    lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+    s_ov_qr = lv_qrcode_create(box);
+    lv_qrcode_set_size(s_ov_qr, code);
+    lv_obj_center(s_ov_qr);
 }
 
 /* The overview table: a title, a header row of clock hours
@@ -425,10 +461,18 @@ lv_obj_t *overview_build(lv_obj_t *screen)
     lv_label_set_text(s_ov_updated, "");
 
     if (g_cfg->ov_ip) { /* by the title: s_ov_updated may take the right half, and five rows the bottom */
-        lv_obj_t *ip = lv_label_create(root);
-        lv_label_set_text(ip, "");
-        lv_obj_align_to(ip, s_ov_title, LV_ALIGN_OUT_RIGHT_MID, 16, 0);
-        lv_timer_create(ov_ip_timer_cb, 2000, ip);
+        s_ov_ip = lv_label_create(root);
+        lv_label_set_text(s_ov_ip, "");
+        lv_obj_align_to(s_ov_ip, s_ov_title, LV_ALIGN_OUT_RIGHT_MID, 16, 0);
+    }
+    if (g_cfg->ov_qr) {
+        ov_qr_build(root);
+        if (s_weather_count > OV_QR_ROWS) {
+            s_ov_col_w = (800 - OV_X - OV_NAME_W - OV_QR_W - 2 * OV_QR_EDGE) / OV_COLS;
+        }
+    }
+    if (s_ov_ip != NULL || s_ov_qr != NULL) {
+        lv_timer_create(ov_ip_timer_cb, 2000, NULL);
     }
 
     lv_obj_t *sted = lv_label_create(root);
@@ -437,8 +481,8 @@ lv_obj_t *overview_build(lv_obj_t *screen)
 
     for (int c = 0; c < OV_COLS; c++) {
         s_ov_hdr[c] = lv_label_create(root);
-        lv_obj_set_pos(s_ov_hdr[c], OV_X + OV_NAME_W + c * OV_COL_W, OV_HDR_Y);
-        lv_obj_set_width(s_ov_hdr[c], OV_COL_W);
+        lv_obj_set_pos(s_ov_hdr[c], OV_X + OV_NAME_W + c * s_ov_col_w, OV_HDR_Y);
+        lv_obj_set_width(s_ov_hdr[c], s_ov_col_w);
         lv_label_set_text(s_ov_hdr[c], "");
     }
 
@@ -471,10 +515,10 @@ lv_obj_t *overview_build(lv_obj_t *screen)
         lv_obj_add_flag(s_ov_alert[i], LV_OBJ_FLAG_HIDDEN);
 
         for (int c = 0; c < OV_COLS; c++) {
-            int cell_x = OV_X + OV_NAME_W + c * OV_COL_W;
+            int cell_x = OV_X + OV_NAME_W + c * s_ov_col_w;
 
             s_ov_icon[i][c] = lv_image_create(root);
-            lv_obj_set_pos(s_ov_icon[i][c], cell_x + (OV_COL_W - OV_ICON) / 2, row_y);
+            lv_obj_set_pos(s_ov_icon[i][c], cell_x + (s_ov_col_w - OV_ICON) / 2, row_y);
             lv_obj_set_size(s_ov_icon[i][c], OV_ICON, OV_ICON);
             lv_image_set_inner_align(s_ov_icon[i][c], LV_IMAGE_ALIGN_CENTER);
             lv_image_set_scale(s_ov_icon[i][c], 256 * OV_ICON / ICON_SIZE);
@@ -482,7 +526,7 @@ lv_obj_t *overview_build(lv_obj_t *screen)
 
             s_ov_cell[i][c] = lv_label_create(root);
             lv_obj_set_pos(s_ov_cell[i][c], cell_x, row_y + OV_ICON + 1);
-            lv_obj_set_width(s_ov_cell[i][c], OV_COL_W);
+            lv_obj_set_width(s_ov_cell[i][c], s_ov_col_w);
             lv_label_set_recolor(s_ov_cell[i][c], true);
             lv_label_set_text(s_ov_cell[i][c], "");
         }
@@ -1588,8 +1632,11 @@ static void update_overview(void)
             char word[16];
             nb_day_word(word, sizeof(word), tt, (time_t)now_epoch);
             snprintf(hdr, sizeof(hdr), "%s kl. %02d", word, lt.tm_hour);
-            if (draw_text_w(hdr) > OV_COL_W - 4) {
+            if (draw_text_w(hdr) > s_ov_col_w - 4) {
                 snprintf(hdr, sizeof(hdr), "%s %02d", word, lt.tm_hour);
+            }
+            if (draw_text_w(hdr) > s_ov_col_w - 4) { /* large text beside the QR code */
+                snprintf(hdr, sizeof(hdr), "kl. %02d", lt.tm_hour);
             }
             prev_day = day;
         } else {

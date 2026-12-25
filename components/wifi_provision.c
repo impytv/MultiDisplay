@@ -645,11 +645,15 @@ static char *build_page(const app_config_t *cfg)
                   "<div class=chk><label><input type=checkbox name=ovshow value=1%s>"
                   "Vis oversikten</label><label><input type=checkbox name=autoov value=1%s>"
                   "i automatisk bytte</label><label><input type=checkbox name=ovip value=1%s>"
-                  "Vis IP-adressen</label></div>"
+                  "Vis IP-adressen</label><label><input type=checkbox name=ovqr value=1%s>"
+                  "Vis QR-kode</label></div>"
                   "<small>Tabellen med v&aelig;ret for alle stedene, f&oslash;rst av skjermene. Uten den "
                   "begynner skjermene p&aring; kalenderen eller det f&oslash;rste stedet. IP-adressen er skjermens "
-                  "egen, til &aring; &aring;pne denne siden med, og st&aring;r &oslash;verst i oversikten.</small></details>",
-                  cfg->ov_show ? " checked" : "", cfg->auto_overview ? " checked" : "", cfg->ov_ip ? " checked" : "");
+                  "egen, til &aring; &aring;pne denne siden med, og st&aring;r &oslash;verst i oversikten. "
+                  "QR-koden nederst til h&oslash;yre er en lenke til skjermens side, for telefoner p&aring; samme nett."
+                  "</small></details>",
+                  cfg->ov_show ? " checked" : "", cfg->auto_overview ? " checked" : "", cfg->ov_ip ? " checked" : "",
+                  cfg->ov_qr ? " checked" : "");
     p = build_calendar(p, end, cfg);
     p = buf_append(p, end,
                   "<details class=sec><summary>M&aring;nedskalender</summary>"
@@ -1706,6 +1710,7 @@ static esp_err_t save_form_into(httpd_req_t *req, const char *body, app_config_t
         cfg->auto_overview = form_field(body, "autoov", val, sizeof(val)) ? 1 : 0;
         cfg->ov_show = form_field(body, "ovshow", val, sizeof(val)) ? 1 : 0;
         cfg->ov_ip = form_field(body, "ovip", val, sizeof(val)) ? 1 : 0;
+        cfg->ov_qr = form_field(body, "ovqr", val, sizeof(val)) ? 1 : 0;
         cfg->sat_show = form_field(body, "satshow", val, sizeof(val)) ? 1 : 0;
         cfg->sat_rotate = form_field(body, "satrot", val, sizeof(val)) ? 1 : 0;
         cfg->sat_visible = form_field(body, "satvis", val, sizeof(val)) ? 1 : 0;
