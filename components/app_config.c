@@ -354,7 +354,7 @@ static void seed_defaults(app_config_t *out)
     out->rot_plan[1] = (app_rot_plan_t){ .from = 17 * 60, .to = 22 * 60 };
     out->ov_show = 1;
     out->ov_ip = 0;
-    out->ov_qr = 0;
+    out->ov_qr = 1;
     out->nav_page = 1;
     out->swipe_nav = 1;
     out->mon_moon = 1;
@@ -474,7 +474,7 @@ esp_err_t app_config_load(app_config_t *out)
     nvs_get_u8(h, "autoov", &out->auto_overview);
     nvs_get_u8(h, "ovshow", &out->ov_show); /* keeps the default (shown) if never saved */
     nvs_get_u8(h, "ovip", &out->ov_ip);
-    nvs_get_u8(h, "ovqr", &out->ov_qr);
+    nvs_get_u8(h, "ovqr", &out->ov_qr); /* likewise */
     nvs_get_u8(h, "autonight", &out->auto_night_pause); /* keeps the default (on) if never saved */
     len = sizeof(out->departures); /* no departure boards if never saved */
     if (nvs_get_blob(h, "deps", out->departures, &len) != ESP_OK || len != sizeof(out->departures)) {

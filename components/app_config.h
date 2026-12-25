@@ -258,7 +258,7 @@ typedef struct {
     uint8_t auto_overview;
     uint8_t ov_show; /* the overview is one of the screens (on unless unticked) */
     uint8_t ov_ip;   /* the display's IP address on it (off unless ticked) */
-    uint8_t ov_qr;   /* a QR code there with the link to the display's page (the same) */
+    uint8_t ov_qr;   /* a QR code there with the link to the display's page (on unless unticked) */
     uint8_t auto_night_pause;
     app_rot_plan_t rot_plan[APP_ROT_PLANS];
     char ais_client_id[APP_CONFIG_AIS_CRED_MAX];

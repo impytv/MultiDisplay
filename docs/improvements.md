@@ -1742,5 +1742,5 @@ resumed connection.
 - [x] **265. The display's IP address on the overview,** if **Vis IP-adressen**
   is ticked (`ovip`, off by default): beside the title, gone while the WiFi is down.
 - [x] **266. A QR code on the overview** with the link to the display by its
-  IP address, if **Vis QR-kode** is ticked (`ovqr`, off by default): under the
+  IP address, if **Vis QR-kode** is ticked (`ovqr`, on by default from 1.53): under the
   table with up to three rows, beside narrower columns with more.
