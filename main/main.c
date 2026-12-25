@@ -1954,7 +1954,7 @@ void app_main(void)
         esp_lv_adapter_unlock();
     }
     wd_start();
-#ifdef CONFIG_HEAP_USE_HOOKS
+#ifdef CONFIG_MULTIDISPLAY_MEMTRACE
     extern void memtrace_start(void); /* memtrace.c: not in a release */
     memtrace_start();
 #endif

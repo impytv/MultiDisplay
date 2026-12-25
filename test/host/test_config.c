@@ -20,6 +20,7 @@ void test_config(void)
     CHECK_INT(a.ota_auto, 0);
     CHECK_STR(a.device_name, "multidisplay");
     CHECK_INT(a.ov_show, 1); /* the overview is shown unless unticked */
+    CHECK_INT(a.ov_ip, 0);
     CHECK_INT(a.ota_at, 3 * 60 + 30);
     CHECK_INT(a.ota_every_h, 24);
     CHECK_INT(a.screen_ctl, 0); /* off unless ticked */
@@ -87,6 +88,7 @@ void test_config(void)
     snprintf(a.road_routes[0], sizeof(a.road_routes[0]), "100141,100142");
     a.cal_show = 1;
     a.ov_show = 0;
+    a.ov_ip = 1;
     a.cal_rotate = 1;
     a.sat_show = 1;
     a.sat_zoom = 2;
@@ -121,6 +123,7 @@ void test_config(void)
     CHECK(app_config_save(&a) == ESP_OK);
     CHECK(app_config_is_provisioned());
     app_config_load(&b);
+    CHECK_INT(b.ov_ip, 1);
     CHECK(memcmp(&a, &b, sizeof(a)) == 0);
 
     /* Every setting round-trips through a backup (with the secrets) but
@@ -192,6 +195,7 @@ void test_config(void)
     CHECK_STR(c.road_routes[1], "");
     CHECK(c.cal_show && c.cal_rotate && c.cal_url[0][0] == '\0'); /* the calendar addresses aren't in it */
     CHECK_INT(c.ov_show, 0);
+    CHECK_INT(c.ov_ip, 1);
     CHECK_INT(c.theme, APP_THEME_DARK);
     CHECK_INT(c.xmas, APP_XMAS_ON);
     CHECK_INT(c.show[1], APP_SHOW_WEATHER | APP_SHOW_SHIPS | APP_SHOW_SAT);

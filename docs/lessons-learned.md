@@ -802,7 +802,14 @@ see from `/status`: 50 samples on each of the 26 screens never showed under
 61 KB free. `main/memtrace.c` keeps every internal allocation with its task
 and callers, and logs who holds what at each new low. Build it apart from
 the release, and keep it off one:
-`idf.py -B <dir> -D SDKCONFIG=<copy of sdkconfig with CONFIG_HEAP_USE_HOOKS=y> build`
+`idf.py -B <dir> -D SDKCONFIG=<copy of sdkconfig with CONFIG_MULTIDISPLAY_MEMTRACE=y> build`
 (the copy holds the WiFi password), install it, read `memtrace` in `/log`
 and look the addresses up with `xtensa-esp32s3-elf-addr2line -pfiaC -e
 <dir>/multi_display.elf`.
+
+The answer (a night, 15 hours): nobody. `heap_caps_get_minimum_free_size`
+adds up each region's own lowest, reached at different times, and said 15.6
+KB; the least free at any one time that was traced was 47.7 KB. All five lows
+had the sharing task's stack (12 KB), four a JPEG being decoded too (6 KB).
+`/status` and the log now give the true one (`wd_internal_lowest`), so
+figures from before 1.51 can't be compared with later ones.

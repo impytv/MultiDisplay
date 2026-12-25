@@ -30,6 +30,7 @@
 #include "yr_client.h"
 #include "nb_text.h"
 #include "theme.h"
+#include "wifi_provision.h"
 
 static const char *TAG = "weather";
 
@@ -149,7 +150,7 @@ static const char *TAG = "weather";
 #define OV_HDR_Y    42
 #define OV_BODY_Y   64
 /* 76, not 80: at the 5-location max that leaves a clear strip at the very
- * bottom of the screen for the IP-address label. */
+ * bottom of the screen. */
 #define OV_ROW_H    76
 #define OV_ICON     34
 #define OV_ALERT_DOT 18 /* the per-row severe-weather-alert badge, see s_ov_alert */
@@ -389,6 +390,20 @@ static void set_weather_icon(lv_obj_t *img, const char *symbol_code)
     lv_obj_clear_flag(img, LV_OBJ_FLAG_HIDDEN);
 }
 
+/* The display's IP address on the overview, while it has one: it may come,
+ * go or change with the WiFi. In the LVGL task. */
+static void ov_ip_timer_cb(lv_timer_t *t)
+{
+    lv_obj_t *label = lv_timer_get_user_data(t);
+    char text[24] = "";
+    if (wifi_provision_is_up()) {
+        snprintf(text, sizeof(text), "IP: %s", wifi_provision_get_ip());
+    }
+    if (strcmp(text, lv_label_get_text(label)) != 0) {
+        lv_label_set_text(label, text);
+    }
+}
+
 /* The overview table: a title, a header row of clock hours
  * (filled in each refresh), then one row per location with a name cell and
  * OV_COLS cells of {weather icon, temperature, precipitation}. Always called;
@@ -408,6 +423,13 @@ lv_obj_t *overview_build(lv_obj_t *screen)
     s_ov_updated = lv_label_create(root);
     lv_obj_align(s_ov_updated, LV_ALIGN_TOP_RIGHT, -OV_X, OV_TITLE_Y + 6);
     lv_label_set_text(s_ov_updated, "");
+
+    if (g_cfg->ov_ip) { /* by the title: s_ov_updated may take the right half, and five rows the bottom */
+        lv_obj_t *ip = lv_label_create(root);
+        lv_label_set_text(ip, "");
+        lv_obj_align_to(ip, s_ov_title, LV_ALIGN_OUT_RIGHT_MID, 16, 0);
+        lv_timer_create(ov_ip_timer_cb, 2000, ip);
+    }
 
     lv_obj_t *sted = lv_label_create(root);
     lv_obj_set_pos(sted, OV_X, OV_HDR_Y);

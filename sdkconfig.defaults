@@ -123,6 +123,8 @@ CONFIG_SPIRAM_MEMTEST=n
 # size. Small/frequent allocations (<1KB, e.g. LVGL style internals) still
 # default to internal RAM for speed.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+# For the lowest free internal RAM (watchdog.c, wd_internal_lowest).
+CONFIG_HEAP_USE_HOOKS=y
 # mbedtls defaults to CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC, which pins every TLS
 # allocation to internal DRAM with an explicit MALLOC_CAP_INTERNAL and so
 # bypasses the SPIRAM_MALLOC_ALWAYSINTERNAL threshold above entirely - the

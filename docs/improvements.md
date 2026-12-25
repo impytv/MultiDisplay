@@ -1664,9 +1664,9 @@ Review of the nickname change and the service, for security and speed
 Built and host-tested, the server's part (249, 251) live, and the firmware on
 the home display since 2026-12-22, where the fetching ahead, the kept
 settings, the new headers and an alarm snoozed over a restart were seen to
-work. Released as 1.48.0. Still to look at: what took the lowest free
-internal RAM to 23 KB in a night (32 KB just after a start, some 76 KB free
-otherwise), and the log's times for a resumed connection.
+work. Released as 1.48.0. What took the lowest free internal RAM to 23 KB in a
+night was the way it was counted (264). Still to look at: the log's times for a
+resumed connection.
 
 - [x] **242. The setup page wiped the log.** Every load of the settings
   logged them all, pushing out what a report needs; now once, at start.
@@ -1735,3 +1735,9 @@ otherwise), and the log's times for a resumed connection.
   reports: the WiFi driver writes it ("connected with ..."), missed in 243.
 - [ ] **263. Several cameras tried on a display.** 1.49.0 was tried there with
   one; two were tried only in the host tests and the setup page in a browser.
+- [x] **264. The lowest free internal RAM was too low a figure.** ESP-IDF adds
+  up each region's lowest, at different times: 15.6 KB where the least was
+  about 47 KB. Now taken after every allocation (`wd_internal_lowest` in
+  watchdog.c). Found with a tool that logs who holds what (memtrace.c).
+- [x] **265. The display's IP address on the overview,** if **Vis IP-adressen**
+  is ticked (`ovip`, off by default): beside the title, gone while the WiFi is down.

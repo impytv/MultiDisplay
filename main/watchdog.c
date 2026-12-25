@@ -9,10 +9,12 @@
  * fail in odd ways until the nightly restart - and the memory figures are
  * logged every hour, so a slow leak shows in the log long before that. */
 
+#include <limits.h>
 #include <stdatomic.h>
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 
@@ -99,11 +101,38 @@ static const char *trip_reason(uint32_t trip)
     }
 }
 
+/* ESP-IDF's own lowest figure adds up each region's lowest, reached at
+ * different times: 15 KB was said where 47 KB was the least there was. So
+ * the sum is looked at after every allocation in internal RAM. */
+static DRAM_ATTR atomic_uint s_internal_lowest = UINT_MAX;
+
+/* Called by the heap (CONFIG_HEAP_USE_HOOKS), from any task or interrupt;
+ * its header puts it in IRAM. */
+void esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps)
+{
+    if (ptr == NULL || !esp_ptr_internal(ptr)) {
+        return;
+    }
+    const unsigned left = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    unsigned low = atomic_load(&s_internal_lowest);
+    while (left < low && !atomic_compare_exchange_weak(&s_internal_lowest, &low, left)) {
+    }
+#ifdef CONFIG_MULTIDISPLAY_MEMTRACE
+    extern void memtrace_alloc(void *ptr, size_t size, uint32_t left);
+    memtrace_alloc(ptr, size, left);
+#endif
+}
+
+size_t wd_internal_lowest(void)
+{
+    return atomic_load(&s_internal_lowest);
+}
+
 static void log_memory(const char *what)
 {
     ESP_LOGI(TAG, "%s: internal %u free (lowest %u, largest block %u), PSRAM %u free (lowest %u)", what,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)wd_internal_lowest(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));

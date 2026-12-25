@@ -1,6 +1,8 @@
 #ifndef _WATCHDOG_H_
 #define _WATCHDOG_H_
 
+#include <stddef.h>
+
 /* Restart if the LVGL task stalls for a minute, the weather task for 20
  * minutes, or memory stays low for a minute; log the memory figures hourly
  * (see watchdog.c). Call once the UI is built. */
@@ -20,5 +22,8 @@ void wd_psram_held(int delta);
 const char *wd_boot_trip(void);
 /* Whether it did, before wd_start. */
 bool wd_caused_boot(void);
+
+/* The least internal RAM free at any one time since the start, in bytes. */
+size_t wd_internal_lowest(void);
 
 #endif

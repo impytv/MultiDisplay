@@ -406,7 +406,7 @@ char *diag_status_json(void)
     cJSON_AddStringToObject(o, "klokke", clock);
     cJSON *mem = cJSON_AddObjectToObject(o, "minne");
     cJSON_AddNumberToObject(mem, "intern_ledig", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    cJSON_AddNumberToObject(mem, "intern_lavest", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(mem, "intern_lavest", wd_internal_lowest());
     cJSON_AddNumberToObject(mem, "intern_storste_blokk", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     /* The chip's size, and what of it the heap got: the rest holds the
      * firmware's code and constants (XIP from PSRAM). */

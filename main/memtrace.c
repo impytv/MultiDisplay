@@ -1,5 +1,5 @@
 /* Who holds internal RAM when it runs low: a tool, not in a release. Built
- * in only with CONFIG_HEAP_USE_HOOKS=y (docs/lessons-learned.md, "Who holds
+ * in only with CONFIG_MULTIDISPLAY_MEMTRACE=y (docs/lessons-learned.md, "Who holds
  * internal RAM at its lowest"); otherwise this file is empty.
  *
  * Every allocation in internal RAM is kept in a table (in PSRAM) with its
@@ -7,7 +7,7 @@
  * logs the copy: the bytes held by each task and place, largest first, for
  * addr2line. */
 #include "sdkconfig.h"
-#ifdef CONFIG_HEAP_USE_HOOKS
+#ifdef CONFIG_MULTIDISPLAY_MEMTRACE
 
 #include <stdio.h>
 #include <string.h>
@@ -24,7 +24,7 @@
 
 #define SLOTS  2048 /* a power of 2; two tables of 36 bytes each */
 #define PCS    5
-#define SKIP   2    /* the hook and heap_caps_* */
+#define SKIP   3    /* this, the hook (watchdog.c) and heap_caps_* */
 #define STEP   2048 /* a new low is worth a copy when this much lower */
 #define BELOW  60000
 #define TOP    16
@@ -46,12 +46,9 @@ static IRAM_ATTR uint32_t home(const void *p)
     return ((uint32_t)p >> 2) * 2654435761u >> 21 & (SLOTS - 1);
 }
 
-void esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps)
+/* An allocation in internal RAM, and what is free after it. */
+IRAM_ATTR void memtrace_alloc(void *ptr, size_t size, uint32_t now_free)
 {
-    (void)caps;
-    if (ptr == NULL || !esp_ptr_internal(ptr)) {
-        return;
-    }
     slot_t e = { .ptr = ptr, .size = size };
     if (!xPortInIsrContext() && xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
         const char *name = pcTaskGetName(NULL);
@@ -69,7 +66,6 @@ void esp_heap_trace_alloc_hook(void *ptr, size_t size, uint32_t caps)
             }
         }
     }
-    const uint32_t now_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     portENTER_CRITICAL_SAFE(&s_mux);
     uint32_t i = home(ptr), n = 0;
     while (s_live[i].ptr != NULL && s_live[i].ptr != ptr && ++n < SLOTS) {
@@ -127,7 +123,7 @@ IRAM_ATTR void __wrap_heap_caps_free(void *ptr)
     __real_heap_caps_free(ptr);
 }
 
-/* The hook above notes the block it ends as, moved or not. */
+/* memtrace_alloc notes the block it ends as, moved or not. */
 IRAM_ATTR void *__wrap_heap_caps_realloc_base(void *ptr, size_t size, uint32_t caps)
 {
     drop(ptr);

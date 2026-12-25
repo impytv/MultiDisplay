@@ -183,6 +183,6 @@ esptool_py_flash_target(coast-flash "${coast_main_args}" "${coast_sub_args}" ALW
 esptool_py_flash_to_partition(coast-flash "coast" "${CMAKE_CURRENT_SOURCE_DIR}/../components/coast.bin")
 
 # memtrace.c's: only in a build made for tracing.
-if(CONFIG_HEAP_USE_HOOKS)
+if(CONFIG_MULTIDISPLAY_MEMTRACE)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=heap_caps_free" "-Wl,--wrap=heap_caps_realloc_base")
 endif()

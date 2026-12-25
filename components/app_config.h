@@ -257,6 +257,7 @@ typedef struct {
     uint16_t auto_dwell_s;
     uint8_t auto_overview;
     uint8_t ov_show; /* the overview is one of the screens (on unless unticked) */
+    uint8_t ov_ip;   /* the display's IP address on it (off unless ticked) */
     uint8_t auto_night_pause;
     app_rot_plan_t rot_plan[APP_ROT_PLANS];
     char ais_client_id[APP_CONFIG_AIS_CRED_MAX];

@@ -329,7 +329,8 @@ Navigasjonsside**. The screens, in order:
    weather and 6-hour columns, each showing the weather icon, temperature
    (blue below 0 °C) and the precipitation summed over that 6-hour block. Shown unless **Vis
    oversikten** under **Andre skjermer → Oversikt** on the setup page is unticked (its **i
-   automatisk bytte** puts it in the rotation).
+   automatisk bytte** puts it in the rotation). **Vis IP-adressen** (off by default) puts the
+   display's own IP address at the top of it, while the WiFi is connected.
 2. **Kalender**, if shown (see [Calendar](#calendar)).
 3. **Månedskalender**, if shown (see [Month calendar](#month-calendar)).
 4. **Klokke**, if shown (see [Clock](#clock)).

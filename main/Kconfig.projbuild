@@ -69,4 +69,12 @@ menu "MultiDisplay Configuration"
             An update's manifest must name this board, so firmware for other
             hardware sharing the project name is never installed.
 
+    config MULTIDISPLAY_MEMTRACE
+        bool "Log who holds internal RAM when it runs low"
+        depends on HEAP_USE_HOOKS
+        default n
+        help
+            A tool (memtrace.c), not for a release: takes some 150 KB of
+            PSRAM.
+
 endmenu
