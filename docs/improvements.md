@@ -1739,8 +1739,7 @@ resumed connection.
   up each region's lowest, at different times: 15.6 KB where the least was
   about 47 KB. Now taken after every allocation (`wd_internal_lowest` in
   watchdog.c). Found with a tool that logs who holds what (memtrace.c).
-- [x] **265. The display's IP address on the overview,** if **Vis IP-adressen**
-  is ticked (`ovip`, off by default): beside the title, gone while the WiFi is down.
-- [x] **266. A QR code on the overview** with the link to the display by its
-  IP address, if **Vis QR-kode** is ticked (`ovqr`, on by default from 1.53): under the
-  table with up to three rows, beside narrower columns with more.
+- [x] **265. The display's IP address and a QR code** with the link to it: on
+  the overview in 1.51-1.53, then moved to the screen menu (the swipe up).
+  `ovip` (off by default) and `ovqr` (on) keep their names in NVS and the form,
+  so what was chosen stays; in backups they are `menu_ip` and `menu_qr`.

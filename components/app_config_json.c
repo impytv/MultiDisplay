@@ -66,8 +66,6 @@ char *app_config_to_json_alarms(const app_config_t *c, bool secrets, const own_e
 
     cJSON *ov = cJSON_AddObjectToObject(root, "overview");
     cJSON_AddBoolToObject(ov, "show", c->ov_show);
-    cJSON_AddBoolToObject(ov, "ip", c->ov_ip);
-    cJSON_AddBoolToObject(ov, "qr", c->ov_qr);
 
     cJSON *rot = cJSON_AddObjectToObject(root, "rotation");
     cJSON_AddNumberToObject(rot, "idle_min", c->auto_idle_min);
@@ -85,6 +83,8 @@ char *app_config_to_json_alarms(const app_config_t *c, bool secrets, const own_e
         cJSON_AddItemToArray(plans, o);
     }
     cJSON_AddBoolToObject(root, "swipe_menu", c->swipe_nav);
+    cJSON_AddBoolToObject(root, "menu_ip", c->nav_ip);
+    cJSON_AddBoolToObject(root, "menu_qr", c->nav_qr);
 
     cJSON_AddStringToObject(root, "yr_email", c->yr_email);
     cJSON_AddStringToObject(root, "barentswatch_client_id", c->ais_client_id);
@@ -299,8 +299,8 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
     get_bool(fonts, "text_bold", &c->text_bold);
     const cJSON *ov = cJSON_GetObjectItemCaseSensitive(root, "overview");
     get_bool(ov, "show", &c->ov_show);
-    get_bool(ov, "ip", &c->ov_ip);
-    get_bool(ov, "qr", &c->ov_qr);
+    get_bool(ov, "ip", &c->nav_ip); /* where 1.51-1.53 had them; now menu_ip and menu_qr */
+    get_bool(ov, "qr", &c->nav_qr);
     const cJSON *rot = cJSON_GetObjectItemCaseSensitive(root, "rotation");
     get_u16(rot, "idle_min", &c->auto_idle_min);
     get_u16(rot, "per_screen_s", &c->auto_dwell_s);
@@ -319,6 +319,8 @@ bool app_config_from_json(const char *json, app_config_t *cfg, own_event_t *even
         }
     }
     get_bool(root, "swipe_menu", &c->swipe_nav);
+    get_bool(root, "menu_ip", &c->nav_ip);
+    get_bool(root, "menu_qr", &c->nav_qr);
     ok &= get_str(root, "yr_email", c->yr_email, sizeof(c->yr_email));
     if (!app_config_email_valid(c->yr_email)) {
         c->yr_email[0] = '\0';

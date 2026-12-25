@@ -224,8 +224,8 @@ static void sanitize_view_settings(app_config_t *c)
     }
     c->auto_overview = c->auto_overview ? 1 : 0;
     c->ov_show = c->ov_show ? 1 : 0;
-    c->ov_ip = c->ov_ip ? 1 : 0;
-    c->ov_qr = c->ov_qr ? 1 : 0;
+    c->nav_ip = c->nav_ip ? 1 : 0;
+    c->nav_qr = c->nav_qr ? 1 : 0;
     c->auto_night_pause = c->auto_night_pause ? 1 : 0;
     for (int i = 0; i < APP_ROT_PLANS; i++) {
         app_rot_plan_t *r = &c->rot_plan[i];
@@ -353,8 +353,8 @@ static void seed_defaults(app_config_t *out)
     out->rot_plan[0] = (app_rot_plan_t){ .workdays = 1, .from = 6 * 60, .to = 9 * 60 };
     out->rot_plan[1] = (app_rot_plan_t){ .from = 17 * 60, .to = 22 * 60 };
     out->ov_show = 1;
-    out->ov_ip = 0;
-    out->ov_qr = 1;
+    out->nav_ip = 0;
+    out->nav_qr = 1;
     out->nav_page = 1;
     out->swipe_nav = 1;
     out->mon_moon = 1;
@@ -473,8 +473,8 @@ esp_err_t app_config_load(app_config_t *out)
     nvs_get_u16(h, "autodwell", &out->auto_dwell_s);
     nvs_get_u8(h, "autoov", &out->auto_overview);
     nvs_get_u8(h, "ovshow", &out->ov_show); /* keeps the default (shown) if never saved */
-    nvs_get_u8(h, "ovip", &out->ov_ip);
-    nvs_get_u8(h, "ovqr", &out->ov_qr); /* likewise */
+    nvs_get_u8(h, "ovip", &out->nav_ip);
+    nvs_get_u8(h, "ovqr", &out->nav_qr); /* likewise */
     nvs_get_u8(h, "autonight", &out->auto_night_pause); /* keeps the default (on) if never saved */
     len = sizeof(out->departures); /* no departure boards if never saved */
     if (nvs_get_blob(h, "deps", out->departures, &len) != ESP_OK || len != sizeof(out->departures)) {
@@ -689,8 +689,8 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u16(h, "autodwell", cfg->auto_dwell_s);
     if (err == ESP_OK) err = nvs_set_u8(h, "autoov", cfg->auto_overview ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "ovshow", cfg->ov_show ? 1 : 0);
-    if (err == ESP_OK) err = nvs_set_u8(h, "ovip", cfg->ov_ip ? 1 : 0);
-    if (err == ESP_OK) err = nvs_set_u8(h, "ovqr", cfg->ov_qr ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_u8(h, "ovip", cfg->nav_ip ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_u8(h, "ovqr", cfg->nav_qr ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, "autonight", cfg->auto_night_pause ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_blob(h, "rotplans", cfg->rot_plan, sizeof(cfg->rot_plan));
     if (err == ESP_OK) err = nvs_set_str(h, "aisid", cfg->ais_client_id);

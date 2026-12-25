@@ -607,6 +607,7 @@ static void screen_tap(int x, int w)
 #define NAV_SWIPE_PX 80 /* and goes this far up (or, to close, down) */
 #define NAV_CLOSE_MS 30000
 #define NAV_NAME_W   170
+#define NAV_QR_W     120 /* the QR code's white square; 4 px a module, 25 a side with an address's link */
 static lv_obj_t *s_nav;
 static lv_timer_t *s_nav_timer;
 static lv_point_t s_nav_press;   /* where the last press on the menu began */
@@ -687,6 +688,33 @@ static void nav_off_cb(lv_event_t *e)
     backlight(false);
 }
 
+/* The QR code with the link to the display's page, in the lower right
+ * corner: it stays there when the menu scrolls. False if there is none. */
+static bool nav_qr(void)
+{
+    if (!g_cfg->nav_qr || !wifi_provision_is_up()) {
+        return false;
+    }
+    char url[32];
+    snprintf(url, sizeof(url), "http://%s", wifi_provision_get_ip());
+    lv_obj_t *box = lv_obj_create(s_nav);
+    lv_obj_remove_style_all(box);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_FLOATING);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(box, NAV_QR_W, NAV_QR_W);
+    lv_obj_align(box, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    lv_obj_set_style_bg_color(box, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_t *qr = lv_qrcode_create(box);
+    lv_qrcode_set_size(qr, 4 * 25);
+    lv_obj_center(qr);
+    if (lv_qrcode_update(qr, url, strlen(url)) != LV_RESULT_OK) {
+        lv_obj_delete(box);
+        return false;
+    }
+    return true;
+}
+
 static void nav_open(lv_obj_t *screen)
 {
     const bool dark = theme_dark();
@@ -711,6 +739,9 @@ static void nav_open(lv_obj_t *screen)
     lv_obj_t *title = lv_label_create(top);
     lv_obj_set_style_text_font(title, g_font_large, 0);
     lv_label_set_text(title, "Velg skjerm");
+    if (g_cfg->nav_ip && wifi_provision_is_up()) {
+        lv_label_set_text_fmt(lv_label_create(top), "IP: %s", wifi_provision_get_ip());
+    }
 
     const lv_color_t dim = theme_color(0xB0B0B0, 0x606060);
     lv_obj_t *off = lv_button_create(top);
@@ -724,6 +755,8 @@ static void nav_open(lv_obj_t *screen)
     lv_obj_t *ol = lv_label_create(off);
     lv_label_set_text(ol, "Sl\xC3\xA5 av skjermen");
 
+    /* The rows end short of the QR code. */
+    const int row_w = lv_obj_get_width(screen) - 2 * 16 - (nav_qr() ? NAV_QR_W + 12 : 0);
     lv_obj_t *btns = NULL;
     int group = -2;
     for (int i = 0; i < s_stop_count; i++) {
@@ -734,7 +767,7 @@ static void nav_open(lv_obj_t *screen)
             lv_obj_t *row = lv_obj_create(s_nav);
             lv_obj_remove_style_all(row);
             lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+            lv_obj_set_size(row, row_w, LV_SIZE_CONTENT);
             lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
             lv_obj_t *name = lv_label_create(row);
             lv_obj_set_width(name, NAV_NAME_W);
@@ -813,7 +846,7 @@ static void screen_touch_cb(lv_event_t *e)
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (s_edge_press) {
             s_edge_press = false;
-            if (code == LV_EVENT_RELEASED && !screen_own_tap(s_edge_start.x, s_edge_start.y)) {
+            if (code == LV_EVENT_RELEASED && !screen_own_tap(s_edge_start.x, s_edge_start.y) && s_stop_count > 1) {
                 screen_tap(s_edge_start.x, lv_obj_get_width(layer));
             }
         }
@@ -835,7 +868,7 @@ static void screen_touch_cb(lv_event_t *e)
     /* Before the screen's own buttons: on the music screens the volume row
      * and the controls' column reach the bottom edge, and took the swipe.
      * A press there that isn't a swipe goes to them on release. */
-    if (g_cfg->swipe_nav && s_stop_count > 1 && p.y >= lv_obj_get_height(layer) - NAV_EDGE_PX) {
+    if (g_cfg->swipe_nav && s_stop_count > 0 && p.y >= lv_obj_get_height(layer) - NAV_EDGE_PX) {
         s_edge_press = true;
         s_edge_start = p;
         return;

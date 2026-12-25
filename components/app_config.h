@@ -257,8 +257,6 @@ typedef struct {
     uint16_t auto_dwell_s;
     uint8_t auto_overview;
     uint8_t ov_show; /* the overview is one of the screens (on unless unticked) */
-    uint8_t ov_ip;   /* the display's IP address on it (off unless ticked) */
-    uint8_t ov_qr;   /* a QR code there with the link to the display's page (on unless unticked) */
     uint8_t auto_night_pause;
     app_rot_plan_t rot_plan[APP_ROT_PLANS];
     char ais_client_id[APP_CONFIG_AIS_CRED_MAX];
@@ -287,6 +285,10 @@ typedef struct {
     /* Whether a swipe up from the bottom edge of the display opens a menu
      * of the screens (on unless unticked). */
     uint8_t swipe_nav;
+    /* On that menu: the display's IP address (off unless ticked), and a QR
+     * code with the link to its page (on unless unticked). */
+    uint8_t nav_ip;
+    uint8_t nav_qr;
     /* The calendar screen: shown, in the rotation, and its calendars' iCal
      * addresses ("" = unused; see app_config_cal_url_valid). */
     uint8_t cal_show;

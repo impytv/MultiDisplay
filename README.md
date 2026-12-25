@@ -323,16 +323,17 @@ night window and the morning); while it's off, nothing is fetched and the
 rotation stands still, as at night. A tap in the bottom 40 px acts when the finger lifts
 rather than when it lands, to tell it from a swipe. The swipe can be turned
 off with **Sveip opp fra bunnen for å velge skjerm** under **Vedlikehold →
-Navigasjonsside**. The screens, in order:
+Navigasjonsside**. There too, **Vis QR-kode i menyen** (on by default) puts a
+QR code in the menu's lower right corner with `http://` and the display's IP
+address: the navigation page, for phones on the same network; and **Vis
+IP-adressen i menyen** (off by default) the address itself at its top. Both
+are left out while the WiFi is down. The screens, in order:
 
 1. **Oversikt** – an overview table with one row per location that shows
    weather and 6-hour columns, each showing the weather icon, temperature
    (blue below 0 °C) and the precipitation summed over that 6-hour block. Shown unless **Vis
    oversikten** under **Andre skjermer → Oversikt** on the setup page is unticked (its **i
-   automatisk bytte** puts it in the rotation). **Vis IP-adressen** (off by default) puts the
-   display's own IP address at the top of it, while the WiFi is connected, and **Vis QR-kode** (on by default) a QR
-   code in the lower right corner with `http://` and that address: the navigation page, for phones
-   on the same network. With four or five rows the columns are narrower to make room for it.
+   automatisk bytte** puts it in the rotation).
 2. **Kalender**, if shown (see [Calendar](#calendar)).
 3. **Månedskalender**, if shown (see [Month calendar](#month-calendar)).
 4. **Klokke**, if shown (see [Clock](#clock)).
