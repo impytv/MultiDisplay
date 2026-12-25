@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include "entur_client.h"
 
@@ -145,7 +146,16 @@ bool entur_parse_selection(const char *text, entur_selection_t *out)
         }
         entur_stop_sel_t *st = &out->stops[out->stop_count];
         char id[ENTUR_ID_MAX];
-        if (take_id(p, eq, id, sizeof(id))) {
+        const char *at = find_in(p, eq, '@');
+        if (take_id(p, at, id, sizeof(id))) {
+            if (at < eq) {
+                const long h = strtol(at + 1, NULL, 10);
+                if (h >= 0 && h <= ENTUR_START_MAX_H) {
+                    st->start_h = (uint8_t)h;
+                } else {
+                    ESP_LOGW(TAG, "%s: bad start '%.*s'", id, (int)(eq - at), at);
+                }
+            }
             bool digits = true;
             for (const char *c = id; *c; c++) {
                 digits &= isdigit((unsigned char)*c) != 0;
@@ -274,9 +284,11 @@ static bool stop_has_via(const entur_stop_sel_t *st)
     return false;
 }
 
-/* The GraphQL text: one aliased stopPlace per stop (s0, s1, ...). NULL if it
- * doesn't fit. */
-static char *build_query(const entur_selection_t *sel)
+#define CLOCK_SET_S 1672531200 /* 2023: before it, the clock isn't set yet */
+
+/* The GraphQL text at `now`: one aliased stopPlace per stop (s0, s1, ...).
+ * NULL if it doesn't fit. */
+static char *build_query(const entur_selection_t *sel, time_t now)
 {
     const size_t cap = 8192;
     char *q = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
@@ -290,11 +302,18 @@ static char *build_query(const entur_selection_t *sel)
          * however often the others go: a plain "next N departures" at a busy
          * stop is all frequent lines, and the rare ones never show. The total
          * is only a cap on the response. */
+        char start[48] = "";
+        if (st->start_h > 0 && now > CLOCK_SET_S) {
+            const time_t from = now + st->start_h * 3600;
+            struct tm utc;
+            gmtime_r(&from, &utc);
+            strftime(start, sizeof(start), "startTime:\"%Y-%m-%dT%H:%M:%SZ\",", &utc);
+        }
         n += snprintf(q + n, cap - n,
-                      "s%d:stopPlace(id:\"%s\"){name estimatedCalls(timeRange:86400,numberOfDepartures:%d,"
+                      "s%d:stopPlace(id:\"%s\"){name estimatedCalls(%stimeRange:86400,numberOfDepartures:%d,"
                       "numberOfDeparturesPerLineAndDestinationDisplay:%d,"
                       "arrivalDeparture:departures,includeCancelledTrips:true",
-                      i, st->stop_id, ENTUR_MAX_CALLS, ENTUR_PER_GROUP);
+                      i, st->stop_id, start, ENTUR_MAX_CALLS, ENTUR_PER_GROUP);
         if (st->line_count && n < cap) {
             n += snprintf(q + n, cap - n, ",whiteListed:{lines:[");
             for (int l = 0; l < st->line_count && n < cap; l++) {
@@ -633,6 +652,8 @@ static void note_replacement(entur_group_t *grp)
     snprintf(grp->notice, sizeof(grp->notice), was[0] ? "%s. %s" : "%s", BUS, was);
 }
 
+#define MIXED_START 0xFF /* while the headings' lines are gone through */
+
 static bool parse_response(const char *json, const entur_selection_t *sel, entur_departures_t *out)
 {
     json_use_psram();
@@ -660,13 +681,24 @@ static bool parse_response(const char *json, const entur_selection_t *sel, entur
     for (int i = 0; i < sel->stop_count; i++) {
         const entur_stop_sel_t *st = &sel->stops[i];
         out->stop_rest[i] = st->line_count == 0;
+        out->stop_start_h[i] = st->start_h;
         for (int l = 0; l < st->line_count; l++) {
             const int sec = st->lines[l].section;
             if (sec == 0) {
                 out->stop_rest[i] = true;
             } else {
+                if (out->section[sec - 1][0] == '\0') { /* its first line */
+                    out->section_start_h[sec - 1] = st->start_h;
+                } else if (out->section_start_h[sec - 1] != st->start_h) {
+                    out->section_start_h[sec - 1] = MIXED_START;
+                }
                 memcpy(out->section[sec - 1], sel->section[sec - 1], ENTUR_SECTION_MAX);
             }
+        }
+    }
+    for (int k = 0; k < out->section_count; k++) {
+        if (out->section_start_h[k] == MIXED_START) {
+            out->section_start_h[k] = 0;
         }
     }
     for (int i = 0; i < sel->stop_count; i++) {
@@ -697,10 +729,12 @@ done:
 esp_err_t entur_client_fetch(const entur_selection_t *sel, entur_departures_t *out)
 {
     memset(out, 0, sizeof(*out));
+    const time_t now = time(NULL);
+    out->no_clock = now <= CLOCK_SET_S;
     if (sel->stop_count == 0) {
         return ESP_ERR_INVALID_ARG;
     }
-    char *query = build_query(sel);
+    char *query = build_query(sel, now);
     if (query == NULL) {
         return ESP_ERR_NO_MEM;
     }

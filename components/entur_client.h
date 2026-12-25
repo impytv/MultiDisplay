@@ -19,6 +19,9 @@
  *
  *     58366=RUT:Line:31/out,RUT:Line:25;6505;58858=VYG:Line:R31/v502
  *
+ * "@<hours>" after a stop (6505@2=...) shows its departures from that long
+ * from now on, not from now: for the way home from where one is going.
+ *
  * The board can also gather lines from any of the stops under headings of
  * the user's own ("Til jobb"): an entry starting with '#' lists their names,
  * separated by '|', and a line ID (with its direction) followed by "#<n>"
@@ -39,6 +42,8 @@
 #define ENTUR_MAX_SECTIONS   6   /* the user's own headings */
 #define ENTUR_SECTION_MAX    64  /* bytes per heading, with the '\0' */
 
+#define ENTUR_START_MAX_H    12  /* the furthest ahead a stop's departures may start */
+
 #define ENTUR_DIR_IN  0x01
 #define ENTUR_DIR_OUT 0x02
 
@@ -52,6 +57,7 @@ typedef struct {
 
 typedef struct {
     char stop_id[ENTUR_ID_MAX];
+    uint8_t start_h; /* departures from this many hours ahead; 0 = from now */
     int line_count; /* 0 = every line */
     entur_line_sel_t lines[ENTUR_MAX_LINES];
 } entur_stop_sel_t;
@@ -90,11 +96,14 @@ typedef struct {
 
 typedef struct {
     bool valid;
+    bool no_clock; /* fetched before the clock was set: what a stop with a start_h has is not from then */
     int stop_count;
     char stop_name[ENTUR_MAX_STOPS][48];
+    uint8_t stop_start_h[ENTUR_MAX_STOPS]; /* entur_stop_sel_t.start_h */
     bool stop_rest[ENTUR_MAX_STOPS]; /* has lines under no heading of the user's (or shows every line) */
     int section_count;
     char section[ENTUR_MAX_SECTIONS][ENTUR_SECTION_MAX]; /* "" = no line goes under it */
+    uint8_t section_start_h[ENTUR_MAX_SECTIONS]; /* its stops' start_h; 0 if they differ (see stop_start_h) */
     int group_count;       /* sorted by section (the stops' own last), stop, line, then first departure */
     entur_group_t groups[ENTUR_MAX_GROUPS];
 } entur_departures_t;

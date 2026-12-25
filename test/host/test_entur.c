@@ -96,6 +96,34 @@ void test_entur(void)
     CHECK_STR(s2.stops[0].lines[1].id, "NBU:Line:a7c15243-8873-4aee-a8b4-8d22e8ad31dc");
     CHECK_INT(s2.stops[0].lines[1].via_count, 1);
     CHECK(!entur_parse_selection("", &s2));
+    /* Stops shown from some hours ahead; too many is from now. */
+    CHECK(entur_parse_selection("6505@2;58366 @ 1 =RUT:Line:31/out;58858@13;1", &s2));
+    CHECK_INT(s2.stop_count, 4);
+    CHECK_STR(s2.stops[0].stop_id, "NSR:StopPlace:6505");
+    CHECK_INT(s2.stops[0].start_h, 2);
+    CHECK_STR(s2.stops[1].stop_id, "NSR:StopPlace:58366");
+    CHECK_INT(s2.stops[1].start_h, 1);
+    CHECK_INT(s2.stops[1].line_count, 1);
+    CHECK_INT(s2.stops[2].start_h, 0);
+    CHECK_INT(s2.stops[3].start_h, 0);
+    q = build_query(&s2, 1766707200); /* 2025-12-26 00:00 UTC */
+    CHECK(q != NULL && strstr(q, "s0:stopPlace(id:\"NSR:StopPlace:6505\"){name estimatedCalls(startTime:\"2025-12-26T02:00:00Z\",timeRange") != NULL);
+    CHECK(q != NULL && strstr(q, "s3:stopPlace(id:\"NSR:StopPlace:1\"){name estimatedCalls(timeRange") != NULL);
+    free(q);
+    q = build_query(&s2, 3600); /* the clock not set */
+    CHECK(q != NULL && strstr(q, "startTime") == NULL);
+    free(q);
+    {
+        /* The board's headings: Hjem from one stop, Alt from two that differ. */
+        static entur_departures_t late;
+        CHECK(entur_parse_selection("#Hjem|Alt;58858@1=RUT:Line:385/in#1,RUT:Line:390#2;6505=RUT:Line:31#2", &s2));
+        memset(&late, 0, sizeof(late));
+        CHECK(parse_response(REPLY, &s2, &late));
+        CHECK_INT(late.stop_start_h[0], 1);
+        CHECK_INT(late.stop_start_h[1], 0);
+        CHECK_INT(late.section_start_h[0], 1);
+        CHECK_INT(late.section_start_h[1], 0);
+    }
     CHECK(!entur_parse_selection(";;", &s2));
 
     /* Only lines listed; R31 only via 502 (north); 385 inbound only. */
@@ -187,7 +215,7 @@ void test_entur(void)
         }
     }
     CHECK(under[1] == 2 && under[2] == 2);
-    q = build_query(&sec);
+    q = build_query(&sec, 0);
     CHECK(q != NULL && strstr(q, "[\"RUT:Line:385\",\"VYG:Line:R31\"]") != NULL);
     free(q);
 
@@ -234,13 +262,13 @@ void test_entur(void)
 
     /* The query asks only for the listed lines, and for the via stops' ids
      * only when a line has a via direction. */
-    q = build_query(&s3);
+    q = build_query(&s3, 0);
     CHECK(q != NULL);
     CHECK(strstr(q, "whiteListed:{lines:[") != NULL && strstr(q, "RUT:Line:385") != NULL);
     CHECK(strstr(q, "stopPlace{id}") != NULL);
     CHECK(strstr(q, "situations{summary{value language} description{value language}}") != NULL);
     free(q);
-    q = build_query(&all);
+    q = build_query(&all, 0);
     CHECK(q != NULL && strstr(q, "whiteListed") == NULL && strstr(q, "stopPlace{id}") == NULL);
     free(q);
 
@@ -256,13 +284,13 @@ void test_entur(void)
     CHECK(!out.groups[0].calls[1].replacement_bus);
     CHECK_STR(out.groups[0].quay, "2");
     CHECK_STR(out.groups[0].notice, "Buss for tog");
-    q = build_query(&rb);
+    q = build_query(&rb, 0);
     CHECK(q != NULL && strstr(q, "v530:stopPlace(id:\"NSR:StopPlace:530\"){latitude longitude}") != NULL);
     CHECK(strstr(q, "quays{id latitude longitude stopPlace{id}}") != NULL && strstr(q, "transportSubmode") != NULL);
     free(q);
     /* A via stop named on two lines is asked for once. */
     CHECK(entur_parse_selection("58858=VYG:Line:R31/v530,VYG:Line:RE30/v530", &rb));
-    q = build_query(&rb);
+    q = build_query(&rb, 0);
     CHECK(q != NULL && strstr(q, "v530:") != NULL && strstr(strstr(q, "v530:") + 1, "v530:") == NULL);
     free(q);
 }

@@ -1743,3 +1743,6 @@ resumed connection.
   the overview in 1.51-1.53, then moved to the screen menu (the swipe up).
   `ovip` (off by default) and `ovqr` (on) keep their names in NVS and the form,
   so what was chosen stays; in backups they are `menu_ip` and `menu_qr`.
+- [x] **266. A stop's departures from some hours ahead,** for the way home:
+  **Vis avganger fra** in the picker, `@<hours>` after the stop in the text
+  (`start_h`), Entur's `startTime`. Firmware before 1.55 skips such a stop.

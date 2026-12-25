@@ -3,7 +3,8 @@
 // "dep<N>" field gets the selection as the text entur_client.h reads,
 // e.g. "58366=RUT:Line:31/out,RUT:Line:25;6505". Groups of the user's own
 // ("Til jobb") go first, and each line or direction can be put in one:
-// "#Til jobb|Hjem;58366=RUT:Line:31/out#1,RUT:Line:31/in#2".
+// "#Til jobb|Hjem;58366=RUT:Line:31/out#1,RUT:Line:31/in#2". A stop shown
+// from some hours ahead has them after its ID: "6505@2=...".
 // Runs in the browser, which calls Entur's open APIs directly, so it needs
 // internet access (not there on the device's own setup WiFi).
 (function () {
@@ -12,7 +13,7 @@
   var CLIENT = 'trondve-multidisplay';
   var GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
   var JP = 'https://api.entur.io/journey-planner/v3/graphql';
-  var MAX_STOPS = 4, MAX_LINES = 8, MAX_GROUPS = 6, GROUP_LEN = 24; /* entur_client.h */
+  var MAX_STOPS = 4, MAX_LINES = 8, MAX_GROUPS = 6, GROUP_LEN = 24, MAX_START = 12; /* entur_client.h */
   var MODES = { bus: 'Buss', tram: 'Trikk', metro: 'T-bane', rail: 'Tog', water: 'Båt',
                 air: 'Fly', coach: 'Ekspressbuss', lift: 'Heis', funicular: 'Kabelbane' };
   var CATEGORIES = { onstreetBus: 'buss', busStation: 'buss', onstreetTram: 'trikk', tramStation: 'trikk',
@@ -180,7 +181,8 @@
     return linesCache[stopId];
   }
 
-  // ---- The selection text <-> { groups: [name], stops: [{ stopId, name, lines: [line] }] } ----
+  // ---- The selection text <-> { groups: [name], stops: [{ stopId, name, start, lines: [line] }] } ----
+  // start: the departures' first hour, counted from now (0 = now).
   // A line is { id, directions: [type], group, dirGroups: { type: group } }:
   // `group` (1-based, 0 = none) when no direction is ticked (all of them),
   // otherwise each ticked direction's in dirGroups.
@@ -193,7 +195,9 @@
       return false;
     }).map(function (s) {
       var eq = s.indexOf('=');
-      var id = (eq < 0 ? s : s.slice(0, eq)).trim();
+      var at = (eq < 0 ? s : s.slice(0, eq)).split('@');
+      var id = at[0].trim(), start = parseInt(at[1], 10);
+      if (!(start >= 0 && start <= MAX_START)) start = 0;
       if (/^\d+$/.test(id)) id = 'NSR:StopPlace:' + id;
       var lines = [];
       (eq < 0 ? [] : s.slice(eq + 1).split(',')).forEach(function (entry) {
@@ -216,7 +220,7 @@
           line.group = g;
         }
       });
-      return { stopId: id, name: null, lines: lines };
+      return { stopId: id, name: null, start: start, lines: lines };
     });
     return { groups: groups, stops: stops };
   }
@@ -225,7 +229,7 @@
     function tag(g) { return g ? '#' + g : ''; }
     function dirText(d) { return d === 'inbound' ? 'in' : d === 'outbound' ? 'out' : d; }
     var parts = sel.stops.map(function (stop) {
-      var id = stop.stopId.replace(/^NSR:StopPlace:/, '');
+      var id = stop.stopId.replace(/^NSR:StopPlace:/, '') + (stop.start ? '@' + stop.start : '');
       var lines = [];
       stop.lines.forEach(function (l) {
         var ds = l.directions;
@@ -312,7 +316,7 @@
 
     function addStop(s) {
       if (sel.stops.length >= MAX_STOPS) return;
-      sel.stops.push({ stopId: s.id, name: s.name, lines: [] });
+      sel.stops.push({ stopId: s.id, name: s.name, start: 0, lines: [] });
       var show = document.querySelector('[name=dp' + i + ']');
       if (show) show.checked = true; /* picking stops means showing the board */
       search.value = '';
@@ -385,6 +389,13 @@
         commit();
         render();
       });
+      var start = el('select', { class: 'dp-start' });
+      for (var h = 0; h <= MAX_START; h++) {
+        start.append(el('option', { value: String(h) }, h ? 'om ' + h + (h > 1 ? ' timer' : ' time') : 'nå'));
+      }
+      start.value = String(stop.start);
+      start.addEventListener('change', function () { stop.start = parseInt(start.value, 10); commit(); });
+      var startRow = el('label', { title: 'For turen hjem: vis avgangene fra når du skal reise' }, 'Vis avganger fra', start);
       var hint = el('p', { class: 'dp-hint' });
       var lineBox = el('div', {}, el('p', { class: 'dp-hint' }, 'Henter linjer …'));
       function updateHint() {
@@ -429,7 +440,7 @@
         lineBox.replaceChildren(el('p', { class: 'dp-err' }, 'Kunne ikke hente linjer: ' + err.message));
       });
 
-      return el('div', { class: 'dp-card' }, el('header', {}, title, remove), hint, lineBox);
+      return el('div', { class: 'dp-card' }, el('header', {}, title, remove), startRow, hint, lineBox);
     }
 
     // The table of group names. Removing one takes its lines out of any
@@ -452,7 +463,7 @@
         input.addEventListener('input', function () {
           sel.groups[n] = cleanGroup(input.value);
           // The new name in every group choice.
-          root.querySelectorAll('select option[value="' + (n + 1) + '"]').forEach(function (o) {
+          root.querySelectorAll('select:not(.dp-start) option[value="' + (n + 1) + '"]').forEach(function (o) {
             o.textContent = sel.groups[n] || 'Gruppe ' + (n + 1);
           });
           commit();

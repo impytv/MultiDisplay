@@ -1436,6 +1436,12 @@ going that way if a later stop of theirs is well nearer the via stop than
 this one (within three quarters of the distance). At most 4 stops
 and 8 lines per stop.
 
+`@<hours>` after a stop (`6505@2=…`, at most 12) shows its departures from that long
+from now rather than from now, for the way home from where you are going; its
+heading then says from when ("Fra kl. 17:35: Oslo bussterminal"). **Vis avganger
+fra** on the stop in the picker sets it. In a group of your own whose stops start at different times, the
+later rows say so themselves ("Fra 17:35: Fornebu").
+
 Lines can also be gathered under headings of your own, across stops, such
 as "Til jobb": an entry starting with `#` names them (`|` between names, at
 most 6), and a line (with its direction) ending in `#<n>` goes under name

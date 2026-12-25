@@ -97,12 +97,13 @@ static void dep_draw_call(lv_layer_t *layer, const entur_call_t *c, int x_right,
     draw_text(layer, buf, x_right - w, y, w, LV_TEXT_ALIGN_RIGHT, color);
 }
 
-/* Whether call `c` is still to come (or only just gone) at `now` - the data
- * can be up to a poll old, or much older while fetches fail. */
-static bool dep_call_upcoming(const entur_call_t *c, time_t now)
+/* Whether call `c` is still to come (or only just gone) at `now`, or
+ * `start_h` hours after it for a stop shown from then on - the data can be
+ * up to a poll old, or much older while fetches fail. */
+static bool dep_call_upcoming(const entur_call_t *c, time_t now, int start_h)
 {
     const int64_t t = c->cancelled ? c->aimed : c->expected;
-    return t >= (int64_t)now - DEP_GONE_S;
+    return t >= (int64_t)now + start_h * 3600 - DEP_GONE_S;
 }
 
 /* Where `notice` is in shared[0..n), or -1. */
@@ -156,9 +157,11 @@ static int dep_time_w(int cols)
 
 /* One row of group `grp` at x0, y in a column `col_w` wide: the line's
  * badge, the destination (cut short to fit), and the next one or two of
- * calls[0..n_calls). */
+ * calls[0..n_calls). from_h > 0: the row alone under its heading is shown
+ * from that many hours ahead, and says so. */
 static void dep_draw_row(lv_layer_t *layer, const dep_layout_t *lay, const entur_group_t *grp,
-                         const entur_call_t *const *calls, int n_calls, int x0, int col_w, int y, time_t now)
+                         const entur_call_t *const *calls, int n_calls, int from_h, int x0, int col_w, int y,
+                         time_t now)
 {
     const int lh = lv_font_get_line_height(g_font_body);
     const int row_h = lay->row_h;
@@ -184,11 +187,18 @@ static void dep_draw_row(lv_layer_t *layer, const dep_layout_t *lay, const entur
 
     /* The quay only for trains, as "(Spor 2)"; a bus stop's letter
      * ("Fornebu (F)") is left out. */
-    char dest[sizeof(grp->dest) + sizeof(grp->quay) + 16];
+    char dest[sizeof(grp->dest) + sizeof(grp->quay) + 40];
+    int n = 0;
+    if (from_h > 0 && now > PLAUSIBLE_EPOCH_S) {
+        const time_t from = now + from_h * 3600;
+        struct tm lt;
+        localtime_r(&from, &lt);
+        n = (int)strftime(dest, sizeof(dest), "Fra %H:%M: ", &lt);
+    }
     if (grp->quay[0] && strcmp(grp->mode, "rail") == 0) {
-        snprintf(dest, sizeof(dest), "%s (Spor %s)", grp->dest, grp->quay);
+        snprintf(dest + n, sizeof(dest) - n, "%s (Spor %s)", grp->dest, grp->quay);
     } else {
-        snprintf(dest, sizeof(dest), "%s", grp->dest);
+        snprintf(dest + n, sizeof(dest) - n, "%s", grp->dest);
     }
     const int shared_i = dep_shared_index(lay->shared, lay->n_shared, grp->notice);
     const int dest_w = x_t1 - tw - x_dest - 8;
@@ -217,12 +227,29 @@ static void dep_draw_row(lv_layer_t *layer, const dep_layout_t *lay, const entur
 typedef struct {
     uint8_t section;
     uint8_t stop;
+    uint8_t start_h; /* departures from this many hours ahead; 0 = from now */
     const char *name;
 } dep_block_t;
 
 static bool dep_in_block(const entur_group_t *grp, const dep_block_t *b)
 {
     return b->section ? grp->section == b->section : (grp->section == 0 && grp->stop == b->stop);
+}
+
+/* Block `b`'s heading at x, y: its name, after "Fra kl. 17:35:" if it is
+ * shown from later on. */
+static void dep_draw_heading(lv_layer_t *layer, const dep_block_t *b, int x, int y, int w, time_t now)
+{
+    char text[ENTUR_SECTION_MAX + 24];
+    if (b->start_h > 0 && now > PLAUSIBLE_EPOCH_S) {
+        const time_t from = now + b->start_h * 3600;
+        struct tm lt;
+        localtime_r(&from, &lt);
+        snprintf(text, sizeof(text), "Fra kl. %02d:%02d: %s", lt.tm_hour, lt.tm_min, b->name);
+    } else {
+        snprintf(text, sizeof(text), "%s", b->name);
+    }
+    draw_text_fit(layer, text, x, y, w, dep_dim_color());
 }
 
 /* Lay out the stops and rows as `lay` says and, given a layer, draw them.
@@ -234,20 +261,24 @@ static int dep_layout(lv_layer_t *layer, const dep_layout_t *lay, time_t now)
     const int col_w = (BOARD_LCD_H_RES - 2 * DEP_X - (lay->cols - 1) * DEP_COL_GAP) / lay->cols;
     dep_block_t blocks[ENTUR_MAX_SECTIONS + ENTUR_MAX_STOPS];
     int n_blocks = 0;
-    bool own = false;
+    bool own = false, later = false;
     for (int k = 0; k < s_dep_data->section_count; k++) {
         if (s_dep_data->section[k][0]) {
-            blocks[n_blocks++] = (dep_block_t){ .section = (uint8_t)(k + 1), .name = s_dep_data->section[k] };
+            blocks[n_blocks++] = (dep_block_t){ .section = (uint8_t)(k + 1), .start_h = s_dep_data->section_start_h[k],
+                                                .name = s_dep_data->section[k] };
             own = true;
         }
     }
     for (int si = 0; si < s_dep_data->stop_count; si++) {
         if (s_dep_data->stop_rest[si]) {
-            blocks[n_blocks++] = (dep_block_t){ .stop = (uint8_t)si, .name = s_dep_data->stop_name[si] };
+            blocks[n_blocks++] = (dep_block_t){ .stop = (uint8_t)si, .start_h = s_dep_data->stop_start_h[si],
+                                                .name = s_dep_data->stop_name[si] };
+            later |= s_dep_data->stop_start_h[si] > 0;
         }
     }
-    /* Headings only to tell several apart - or the user's own, always. */
-    const int head_h = (n_blocks > 1 || own) ? lh + 6 : 0;
+    /* Headings only to tell several apart - or the user's own, always, and
+     * one that says from when. */
+    const int head_h = (n_blocks > 1 || own || later) ? lh + 6 : 0;
     int col = 0, x0 = DEP_X, y = DEP_BODY_Y, col0_end = 0, left = 0;
     bool full = false;
 
@@ -267,11 +298,11 @@ static int dep_layout(lv_layer_t *layer, const dep_layout_t *lay, time_t now)
         }
         if (!full && head_h > 0) {
             if (layer != NULL) {
-                draw_text_fit(layer, blk->name, x0, y + 4, col_w - DEP_TIME_W, dep_dim_color());
+                dep_draw_heading(layer, blk, x0, y + 4, col_w - DEP_TIME_W, now);
             }
             y += head_h;
         }
-        bool any = false;
+        bool any = false, waiting = false; /* waiting: for the clock, to know from when */
         for (int g = 0; g < s_dep_data->group_count; g++) {
             const entur_group_t *grp = &s_dep_data->groups[g];
             if (!dep_in_block(grp, blk)) {
@@ -279,10 +310,15 @@ static int dep_layout(lv_layer_t *layer, const dep_layout_t *lay, time_t now)
             }
             /* Only the departures still to come; a row whose departures have all gone
              * is left out until the next poll brings the next ones. */
+            const int start_h = s_dep_data->stop_start_h[grp->stop];
+            if (start_h > 0 && s_dep_data->no_clock) {
+                waiting = true;
+                continue;
+            }
             const entur_call_t *calls[ENTUR_PER_GROUP];
             int n_calls = 0;
             for (int c = 0; c < grp->call_count; c++) {
-                if (now <= PLAUSIBLE_EPOCH_S || dep_call_upcoming(&grp->calls[c], now)) {
+                if (now <= PLAUSIBLE_EPOCH_S || dep_call_upcoming(&grp->calls[c], now, start_h)) {
                     calls[n_calls++] = &grp->calls[c];
                 }
             }
@@ -302,7 +338,7 @@ static int dep_layout(lv_layer_t *layer, const dep_layout_t *lay, time_t now)
                     x0 += col_w + DEP_COL_GAP;
                     y = DEP_BODY_Y;
                     if (head_h > 0 && layer != NULL) {
-                        draw_text_fit(layer, blk->name, x0, y + 4, col_w - DEP_TIME_W, dep_dim_color());
+                        dep_draw_heading(layer, blk, x0, y + 4, col_w - DEP_TIME_W, now);
                     }
                     y += head_h;
                 }
@@ -313,14 +349,17 @@ static int dep_layout(lv_layer_t *layer, const dep_layout_t *lay, time_t now)
                 continue;
             }
             if (layer != NULL) {
-                dep_draw_row(layer, lay, grp, calls, n_calls, x0, col_w, y, now);
+                dep_draw_row(layer, lay, grp, calls, n_calls, start_h != blk->start_h ? start_h : 0, x0, col_w, y, now);
             }
             y += this_h;
         }
         if (!any && !full && y + row_h <= lay->bottom) {
             if (layer != NULL) {
-                draw_text(layer, "Ingen avganger de neste 24 timene.", x0 + DEP_BADGE_W + 14,
-                          y + (row_h - lh) / 2, col_w - DEP_BADGE_W - 14, LV_TEXT_ALIGN_LEFT, dep_dim_color());
+                const char *none = waiting            ? "Venter p\xC3\xA5 at klokken stilles."
+                                   : blk->start_h > 0 ? "Ingen avganger det neste d\xC3\xB8gnet."
+                                                      : "Ingen avganger de neste 24 timene.";
+                draw_text(layer, none, x0 + DEP_BADGE_W + 14, y + (row_h - lh) / 2, col_w - DEP_BADGE_W - 14,
+                          LV_TEXT_ALIGN_LEFT, dep_dim_color());
             }
             y += row_h;
         }
